@@ -95,6 +95,12 @@ function assertSafeUrlsInSiteContent(content: SiteContent): string | null {
   if (!isSafePublicUrl(content.profile.portraitUrl)) {
     return 'Profile portrait URL must be http(s) or a relative path.';
   }
+  if (content.profile.resumeUrl && !isSafePublicUrl(content.profile.resumeUrl)) {
+    return 'Resume URL must be http(s) or a relative path.';
+  }
+  if (content.profile.bookingUrl && !isSafePublicUrl(content.profile.bookingUrl)) {
+    return 'Booking URL must be http(s) or a relative path.';
+  }
   for (const s of content.profile.socialLinks) {
     if (!isSafePublicUrl(s.url)) {
       return `Social link "${s.label}" contains an unsafe URL.`;
@@ -109,6 +115,12 @@ function assertSafeUrlsInSiteContent(content: SiteContent): string | null {
     if (p.liveUrl && !isSafePublicUrl(p.liveUrl)) {
       return `Project "${p.title}" liveUrl must be a valid http(s) URL.`;
     }
+    if (p.repoUrl && !isSafePublicUrl(p.repoUrl)) {
+      return `Project "${p.title}" repoUrl must be a valid http(s) URL.`;
+    }
+    if (p.walkthroughUrl && !isSafePublicUrl(p.walkthroughUrl)) {
+      return `Project "${p.title}" walkthroughUrl must be a valid http(s) URL.`;
+    }
     if (p.previewImage && !isSafePublicUrl(p.previewImage)) {
       return `Project "${p.title}" previewImage must be a valid http(s) or relative path.`;
     }
@@ -116,11 +128,93 @@ function assertSafeUrlsInSiteContent(content: SiteContent): string | null {
   return null;
 }
 
+const LEGACY_PORTRAIT_URLS = new Set([
+  '/assets/aistudio/IMG-20261104-WA0013_629a349c.jpg',
+  '/abhinav-portrait.jpg',
+]);
+
+function sanitizeSocialUrl(url: string, fallbackUrl: string): string {
+  if (!url) return fallbackUrl;
+  if (/linkedin\.com\/public-profile\/settings/i.test(url)) {
+    return fallbackUrl;
+  }
+  if (/instagram\.com\/abhinavbuilds0/i.test(url) && url.includes('?')) {
+    return url.split('?')[0].replace(/\/?$/, '/');
+  }
+  return url;
+}
+
 function mergeWithDefaults(candidate: Partial<SiteContent>): SiteContent {
   const base = cloneDefaultSiteContent();
-  const mergedProjects = Array.isArray(candidate.projects) ? candidate.projects : base.projects;
+  const baseProjectMap = new Map(base.projects.map((p) => [p.id, p]));
+  const baseNoteMap = new Map(base.journalEntries.map((n) => [n.id, n]));
+  const baseSocialCardMap = new Map(base.socialCards.map((c) => [c.id, c]));
+  const baseSocialLinkMap = new Map(base.profile.socialLinks.map((s) => [s.label.toLowerCase(), s]));
+
+  const mergedProfile = { ...base.profile, ...(candidate.profile ?? {}) };
+  if (LEGACY_PORTRAIT_URLS.has(mergedProfile.portraitUrl)) {
+    mergedProfile.portraitUrl = base.profile.portraitUrl;
+  }
+  if (mergedProfile.resumeUrl === '/assets/Abhinav-Kumar-Resume-PLACEHOLDER.pdf') {
+    mergedProfile.resumeUrl = base.profile.resumeUrl;
+  }
+  mergedProfile.socialLinks = (
+    Array.isArray(mergedProfile.socialLinks) ? mergedProfile.socialLinks : base.profile.socialLinks
+  ).map((link) => {
+    const def = baseSocialLinkMap.get(link.label.toLowerCase());
+    return {
+      ...link,
+      url: sanitizeSocialUrl(link.url, def?.url ?? link.url),
+    };
+  });
+
+  const mergedProjects = (Array.isArray(candidate.projects) ? candidate.projects : base.projects).map((p) => {
+    const def = baseProjectMap.get(p.id);
+    const hasCustomPreview = Boolean(p.previewImage && p.previewImage.trim().length > 0);
+    return {
+      ...p,
+      slug: p.slug || def?.slug,
+      previewImage: hasCustomPreview ? p.previewImage : def?.previewImage,
+      isPreviewPlaceholder: hasCustomPreview ? p.isPreviewPlaceholder : (def?.isPreviewPlaceholder ?? p.isPreviewPlaceholder),
+      resultMetrics: p.resultMetrics && p.resultMetrics.length > 0 ? p.resultMetrics : def?.resultMetrics,
+      outcome: p.outcome || def?.outcome,
+      repoUrl: p.repoUrl || def?.repoUrl,
+      walkthroughUrl: p.walkthroughUrl || def?.walkthroughUrl,
+      publishState: normalizePublishState(p.publishState),
+    };
+  });
+
+  const mergedNotes = (Array.isArray(candidate.journalEntries) ? candidate.journalEntries : base.journalEntries).map(
+    (entry) => {
+      const def = baseNoteMap.get(entry.id);
+      return {
+        ...entry,
+        slug: entry.slug || def?.slug,
+        body: entry.body && entry.body.length > 0 ? entry.body : def?.body,
+        readTime: entry.readTime || def?.readTime,
+        publishedAt: entry.publishedAt || def?.publishedAt,
+      };
+    }
+  );
+
+  const mergedSocialCards = (Array.isArray(candidate.socialCards) ? candidate.socialCards : base.socialCards).map(
+    (card) => {
+      const def = baseSocialCardMap.get(card.id);
+      const allDashes =
+        Array.isArray(card.metrics) &&
+        card.metrics.length > 0 &&
+        card.metrics.every((m) => !m.value || m.value.trim() === '—' || m.value.trim() === '-');
+      return {
+        ...card,
+        url: sanitizeSocialUrl(card.url, def?.url ?? card.url),
+        avatarUrl: LEGACY_PORTRAIT_URLS.has(card.avatarUrl) ? base.profile.portraitUrl : card.avatarUrl,
+        metrics: allDashes && def ? def.metrics : card.metrics,
+      };
+    }
+  );
+
   return {
-    profile: { ...base.profile, ...(candidate.profile ?? {}) },
+    profile: mergedProfile,
     marquee: { ...base.marquee, ...(candidate.marquee ?? {}) },
     chapters: {
       about: { ...base.chapters.about, ...(candidate.chapters?.about ?? {}) },
@@ -129,16 +223,15 @@ function mergeWithDefaults(candidate: Partial<SiteContent>): SiteContent {
     },
     about: { ...base.about, ...(candidate.about ?? {}) },
     learningAreas: Array.isArray(candidate.learningAreas) ? candidate.learningAreas : base.learningAreas,
-    projects: mergedProjects.map((p) => ({
-      ...p,
-      publishState: normalizePublishState(p.publishState),
-    })),
+    projects: mergedProjects,
     startups: Array.isArray(candidate.startups) ? candidate.startups : base.startups,
+    services: Array.isArray(candidate.services) ? candidate.services : base.services,
+    testimonials: Array.isArray(candidate.testimonials) ? candidate.testimonials : base.testimonials,
     capabilities: Array.isArray(candidate.capabilities) ? candidate.capabilities : base.capabilities,
     processSteps: Array.isArray(candidate.processSteps) ? candidate.processSteps : base.processSteps,
     skillCategories: Array.isArray(candidate.skillCategories) ? candidate.skillCategories : base.skillCategories,
-    journalEntries: Array.isArray(candidate.journalEntries) ? candidate.journalEntries : base.journalEntries,
-    socialCards: Array.isArray(candidate.socialCards) ? candidate.socialCards : base.socialCards,
+    journalEntries: mergedNotes,
+    socialCards: mergedSocialCards,
     sectionVisibility: { ...base.sectionVisibility, ...(candidate.sectionVisibility ?? {}) },
     seo: { ...base.seo, ...(candidate.seo ?? {}) },
     footer: { ...base.footer, ...(candidate.footer ?? {}) },
@@ -385,6 +478,7 @@ export class CmsStore {
     originalName?: string;
     alt?: string;
     maxWidth?: number | null;
+    convertToWebp?: boolean;
   }): { ok: true; asset: MediaAsset } | { ok: false; error: string } {
     const rawStr = typeof input.dataUrlOrBase64 === 'string' ? input.dataUrlOrBase64.trim() : '';
     if (!rawStr) {
@@ -413,13 +507,19 @@ export class CmsStore {
       .replace(/^-+|-+$/g, '')
       .slice(0, 32) || 'image';
 
-    const filename = `${safeSlug}-${id}.${validated.extension}`;
-    const thumbFilename = `thumb-${safeSlug}-${id}.${validated.extension}`;
+    const wantWebp = input.convertToWebp !== false;
+    let outputExt: 'png' | 'jpg' | 'webp' = wantWebp ? 'webp' : validated.extension;
+    let outputMime: 'image/png' | 'image/jpeg' | 'image/webp' = wantWebp
+      ? 'image/webp'
+      : validated.mimeType;
+
+    let filename = `${safeSlug}-${id}.${outputExt}`;
+    let thumbFilename = `thumb-${safeSlug}-${id}.${outputExt}`;
     const tmpFilename = `tmp-${id}.${validated.extension}`;
 
     const tmpPath = resolveMediaPath(tmpFilename);
-    const finalPath = resolveMediaPath(filename);
-    const thumbPath = resolveMediaPath(thumbFilename);
+    let finalPath = resolveMediaPath(filename);
+    let thumbPath = resolveMediaPath(thumbFilename);
 
     try {
       fs.writeFileSync(tmpPath, buffer, { mode: 0o600 });
@@ -434,7 +534,7 @@ export class CmsStore {
         if (resizeWidth) {
           convertArgs.push('-resize', `${resizeWidth}x>`);
         }
-        if (validated.extension === 'jpg' || validated.extension === 'webp') {
+        if (outputExt === 'jpg' || outputExt === 'webp') {
           convertArgs.push('-quality', '86');
         }
         convertArgs.push(finalPath);
@@ -447,7 +547,13 @@ export class CmsStore {
           { timeout: 10000 }
         );
       } catch {
-        // Safe fallback if ImageMagick fails on an edge-case image: copy original validated bytes
+        // Safe fallback if ImageMagick fails on an edge-case image: keep original validated format
+        outputExt = validated.extension;
+        outputMime = validated.mimeType;
+        filename = `${safeSlug}-${id}.${outputExt}`;
+        thumbFilename = `thumb-${safeSlug}-${id}.${outputExt}`;
+        finalPath = resolveMediaPath(filename);
+        thumbPath = resolveMediaPath(thumbFilename);
         fs.copyFileSync(tmpPath, finalPath);
         fs.copyFileSync(tmpPath, thumbPath);
       }
@@ -466,7 +572,7 @@ export class CmsStore {
         width: dims.width,
         height: dims.height,
         sizeBytes: stat.size,
-        mimeType: validated.mimeType,
+        mimeType: outputMime,
         createdAt: nowIso,
         updatedAt: nowIso,
       };

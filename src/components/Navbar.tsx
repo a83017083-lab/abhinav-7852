@@ -2,12 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useScroll, useSpring } from 'framer-motion';
 import { Moon, Sun } from 'lucide-react';
 import { PERSONAL_PROFILE } from '../data/portfolio';
-import { EASE_SMOOTH } from './MotionPrimitives';
+import { resolveMediaUrl } from '../utils/publicApi';
+import { EASE_SMOOTH, SlotRollText } from './MotionPrimitives';
 
 const NAV_ITEMS = [
   { id: 'about', num: '01', label: 'About' },
   { id: 'work', num: '02', label: 'Work' },
   { id: 'now', num: '03', label: 'Now' },
+  { id: 'notes', num: '04', label: 'Notes' },
 ] as const;
 
 interface NavbarProps {
@@ -15,6 +17,8 @@ interface NavbarProps {
   onNavigate: (sectionId: string) => void;
   isDark: boolean;
   onToggleTheme: () => void;
+  portraitUrl?: string;
+  name?: string;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -22,10 +26,15 @@ export const Navbar: React.FC<NavbarProps> = ({
   onNavigate,
   isDark,
   onToggleTheme,
+  portraitUrl,
+  name,
 }) => {
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const barRef = useRef<HTMLElement | null>(null);
+
+  const displayPortrait = resolveMediaUrl(portraitUrl || PERSONAL_PROFILE.portraitUrl);
+  const displayName = name || PERSONAL_PROFILE.name;
 
   const { scrollYProgress } = useScroll();
   const smoothProgress = useSpring(scrollYProgress, {
@@ -39,7 +48,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     const handleScroll = () => {
       if (rafId) return;
       rafId = requestAnimationFrame(() => {
-        setScrolled(window.scrollY > 28);
+        setScrolled(window.scrollY > 12);
         rafId = 0;
       });
     };
@@ -82,11 +91,11 @@ export const Navbar: React.FC<NavbarProps> = ({
       ref={barRef}
       data-open={mobileMenuOpen ? 'true' : 'false'}
       style={{
-        backgroundColor: scrolled ? 'var(--header-scrolled)' : 'transparent',
+        backgroundColor: scrolled ? 'var(--glass-solid)' : 'var(--header-scrolled)',
+        backdropFilter: 'blur(16px)',
+        WebkitBackdropFilter: 'blur(16px)',
       }}
-      className={`fixed top-0 left-0 right-0 z-50 transition-colors duration-300 ${
-        scrolled ? 'border-b border-[var(--border)]' : 'border-b border-transparent'
-      }`}
+      className="fixed top-0 left-0 right-0 z-50 border-b border-[var(--border)] transition-colors duration-300"
     >
       {/* 120fps Golden Top Reading Progress Rail */}
       <motion.div
@@ -95,31 +104,33 @@ export const Navbar: React.FC<NavbarProps> = ({
         style={{ scaleX: smoothProgress, transformOrigin: '0% 50%' }}
       />
 
-      <div className="relative mx-auto flex h-[70px] max-w-[1160px] items-center justify-between gap-6 px-5 sm:px-8">
-        {/* Zone 1: Circular Portrait Avatar + Name (Exact Reference Lockup) */}
+      <div className="relative mx-auto flex h-[70px] max-w-[1160px] items-center justify-between gap-4 px-5 sm:px-8">
+        {/* Zone 1: Circular Portrait Avatar + Name */}
         <a
           href="/"
           onClick={(e) => handleLinkClick(e, 'home')}
           aria-current={activeSection === 'home' ? 'page' : undefined}
           className="group inline-flex items-center gap-3 whitespace-nowrap shrink-0 text-[var(--ink)]"
-          aria-label="Abhinav Kumar — Home"
+          aria-label={`${displayName} — Home`}
         >
           <span className="relative h-8 w-8 overflow-hidden rounded-full border border-[var(--border-strong)] bg-[var(--surface)] transition-transform duration-300 group-hover:scale-105">
             <img
-              src={PERSONAL_PROFILE.portraitUrl}
+              src={displayPortrait}
               alt=""
               aria-hidden="true"
+              width={32}
+              height={32}
               className="h-full w-full object-cover object-top"
             />
           </span>
           <span className="text-[14.5px] font-semibold tracking-tight text-[var(--ink)]">
-            {PERSONAL_PROFILE.name}
+            <SlotRollText hoverClassName="text-[var(--accent)]">{displayName}</SlotRollText>
           </span>
         </a>
 
-        {/* Zone 2 & 3: Numbered Editorial Links + Let's talk Pill + Theme Toggle */}
-        <div className="flex items-center gap-2 sm:gap-3">
-          <nav className="hidden md:flex items-center gap-1" aria-label="Primary navigation">
+        {/* Zone 2 & 3: Numbered Editorial Links + Resume + Let's talk + Theme Toggle */}
+        <div className="flex items-center gap-2 sm:gap-2.5">
+          <nav className="hidden lg:flex items-center gap-1" aria-label="Primary navigation">
             {NAV_ITEMS.map((item) => {
               const active = activeSection === item.id;
               return (
@@ -128,7 +139,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   href={`/${item.id}`}
                   aria-current={active ? 'page' : undefined}
                   onClick={(e) => handleLinkClick(e, item.id)}
-                  className={`relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] whitespace-nowrap shrink-0 transition-colors duration-200 ${
+                  className={`group relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] whitespace-nowrap shrink-0 transition-colors duration-200 ${
                     active ? 'text-[var(--ink)] font-medium' : 'text-[var(--muted)] hover:text-[var(--ink)]'
                   }`}
                 >
@@ -141,13 +152,15 @@ export const Navbar: React.FC<NavbarProps> = ({
                     />
                   )}
                   <span
-                    className={`relative z-10 font-mono text-[10px] ${
-                      active ? 'text-[var(--accent)]' : 'text-[var(--muted)]/80'
+                    className={`relative z-10 font-mono text-[10px] transition-colors duration-200 ${
+                      active ? 'text-[var(--accent)]' : 'text-[var(--muted)]/80 group-hover:text-[var(--accent)]'
                     }`}
                   >
                     {item.num}
                   </span>
-                  <span className="relative z-10">{item.label}</span>
+                  <SlotRollText className="relative z-10" hoverClassName="text-[var(--ink)]">
+                    {item.label}
+                  </SlotRollText>
                 </a>
               );
             })}
@@ -157,9 +170,9 @@ export const Navbar: React.FC<NavbarProps> = ({
             href="/contact"
             aria-current={activeSection === 'contact' ? 'page' : undefined}
             onClick={(e) => handleLinkClick(e, 'contact')}
-            className="btn-pill-solid hidden sm:inline-flex h-10 items-center justify-center px-5 text-[13px] font-medium whitespace-nowrap shrink-0"
+            className="group btn-pill-solid hidden sm:inline-flex h-10 items-center justify-center px-5 text-[13px] font-medium whitespace-nowrap shrink-0"
           >
-            Let&apos;s talk
+            <SlotRollText>Let&apos;s talk</SlotRollText>
           </a>
 
           <button
@@ -179,7 +192,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               e.stopPropagation();
               setMobileMenuOpen((prev) => !prev);
             }}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] md:hidden"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] transition-colors hover:border-[var(--accent)] lg:hidden"
             aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
             aria-expanded={mobileMenuOpen}
             aria-controls="menu-sheet"
@@ -214,7 +227,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -8, scale: 0.97 }}
               transition={{ duration: 0.24, ease: EASE_SMOOTH }}
-              className="absolute right-5 top-[calc(100%+8px)] z-50 min-w-[230px] rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-2.5 shadow-2xl sm:right-8 md:hidden"
+              className="absolute right-5 top-[calc(100%+8px)] z-50 min-w-[240px] rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] p-2.5 shadow-2xl sm:right-8 lg:hidden"
             >
               <div className="flex flex-col gap-0.5">
                 <a

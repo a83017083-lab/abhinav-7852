@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
@@ -45,8 +46,12 @@ async function createServer() {
     const origin = req.headers.origin;
     if (origin && allowedOrigins.includes(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Admin-App-Key');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Authorization, Content-Type, X-Admin-App-Key, X-Requested-With'
+      );
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     }
     if (req.method === 'OPTIONS') {
@@ -240,7 +245,39 @@ async function createServer() {
   // in single-port environments (such as AI Studio). Zero admin code is bundled into the
   // public portfolio app. Set DISABLE_ADMIN_PREVIEW=true when hosting admin-app on its own domain.
   if (process.env.DISABLE_ADMIN_PREVIEW !== 'true') {
-    const adminDistDir = path.resolve(__dirname, 'admin-app', 'dist');
+    const adminAppDir = path.resolve(__dirname, 'admin-app');
+    const adminDistDir = path.resolve(adminAppDir, 'dist');
+    const adminIndexHtml = path.join(adminDistDir, 'index.html');
+
+    if (!fs.existsSync(adminIndexHtml) && fs.existsSync(path.join(adminAppDir, 'index.html'))) {
+      try {
+        const [{ build: viteBuild }, { default: reactPlugin }, { default: tailwindcssPlugin }] =
+          await Promise.all([
+            import('vite'),
+            import('@vitejs/plugin-react'),
+            import('@tailwindcss/vite'),
+          ]);
+        await viteBuild({
+          root: adminAppDir,
+          base: './',
+          configFile: false,
+          plugins: [reactPlugin(), tailwindcssPlugin()],
+          resolve: {
+            alias: {
+              '@': path.resolve(adminAppDir, 'src'),
+            },
+          },
+          build: {
+            outDir: adminDistDir,
+            emptyOutDir: true,
+          },
+          logLevel: 'warn',
+        });
+      } catch (err) {
+        console.error('Failed to auto-build standalone admin-app preview:', err);
+      }
+    }
+
     app.use('/admin-console', (req, res, next) => {
       res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       if (req.originalUrl === '/admin-console') {
@@ -251,7 +288,11 @@ async function createServer() {
     });
     app.use('/admin-console', express.static(adminDistDir));
     app.get('/admin-console/*', (_req, res) => {
-      res.sendFile(path.join(adminDistDir, 'index.html'));
+      if (fs.existsSync(adminIndexHtml)) {
+        res.sendFile(adminIndexHtml);
+      } else {
+        res.status(503).send('Admin app build unavailable.');
+      }
     });
   }
 

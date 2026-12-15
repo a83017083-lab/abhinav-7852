@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="750" viewBox="0 0 1200 750">
+  <defs>
+    <radialGradient id="g1" cx="36%" cy="22%" r="65%">
+      <stop offset="0%" stop-color="#FFE38A" stop-opacity="0.24"/>
+      <stop offset="55%" stop-color="#8EA495" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#0A0A0C" stop-opacity="1"/>
+    </radialGradient>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141417"/>
+      <stop offset="100%" stop-color="#070709"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="750" fill="url(#bg)"/>
+  <rect width="1200" height="750" fill="url(#g1)"/>
+  <g stroke="rgba(242,244,241,0.05)" stroke-width="1">
+    <line x1="0" y1="0" x2="0" y2="750"/><line x1="100" y1="0" x2="100" y2="750"/><line x1="200" y1="0" x2="200" y2="750"/><line x1="300" y1="0" x2="300" y2="750"/><line x1="400" y1="0" x2="400" y2="750"/><line x1="500" y1="0" x2="500" y2="750"/><line x1="600" y1="0" x2="600" y2="750"/><line x1="700" y1="0" x2="700" y2="750"/><line x1="800" y1="0" x2="800" y2="750"/><line x1="900" y1="0" x2="900" y2="750"/><line x1="1000" y1="0" x2="1000" y2="750"/><line x1="1100" y1="0" x2="1100" y2="750"/>
+    <line x1="0" y1="0" x2="1200" y2="0"/><line x1="0" y1="100" x2="1200" y2="100"/><line x1="0" y1="200" x2="1200" y2="200"/><line x1="0" y1="300" x2="1200" y2="300"/><line x1="0" y1="400" x2="1200" y2="400"/><line x1="0" y1="500" x2="1200" y2="500"/><line x1="0" y1="600" x2="1200" y2="600"/><line x1="0" y1="700" x2="1200" y2="700"/>
+  </g>
+  <g transform="translate(600 365)" fill="none">
+        <circle r="210" stroke="rgba(242,244,241,0.14)" stroke-width="1.5"/>
+        <circle r="145" stroke="#8EA495" stroke-width="1.5" stroke-dasharray="5 9" opacity="0.72"/>
+        <circle r="80" stroke="#FFE38A" stroke-width="2" opacity="0.92"/>
+        <circle cx="145" cy="0" r="10" fill="#FFE38A"/>
+        <circle cx="-102" cy="102" r="8" fill="#8EA495"/>
+        <circle r="26" fill="#FFE38A" opacity="0.18"/>
+      </g>
+  <rect x="44" y="44" width="1112" height="662" rx="28" fill="none" stroke="rgba(255,227,138,0.18)" stroke-width="1.5"/>
+  <text x="84" y="102" fill="#FFE38A" font-family="ui-monospace, monospace" font-size="18" letter-spacing="4">02 · AI AGENT</text>
+  <text x="84" y="655" fill="#F2F4F1" font-family="Georgia, serif" font-size="52">Customer Support AI</text>
+  <text x="1116" y="102" text-anchor="end" fill="rgba(242,244,241,0.45)" font-family="ui-monospace, monospace" font-size="15" letter-spacing="3">ABHINAV KUMAR · VECTORA AI</text>
+</svg>

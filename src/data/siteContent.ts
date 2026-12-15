@@ -4,16 +4,20 @@ import {
   LEARNING_JOURNEY_AREAS,
   PERSONAL_PROFILE,
   PROJECTS,
+  SERVICE_OFFERINGS,
   SKILL_CATEGORIES,
   SOCIAL_PROFILE_CARDS,
   STARTUPS,
+  TESTIMONIALS,
   type JournalEntry,
   type JourneyStop,
   type LearningJourneyArea,
   type ProjectItem,
+  type ServiceOffering,
   type SkillCategory,
   type SocialProfileCardItem,
   type StartupItem,
+  type TestimonialItem,
 } from './portfolio';
 
 export type PublishState = 'published' | 'draft' | 'scheduled';
@@ -61,6 +65,8 @@ export interface SectionVisibilityConfig {
   showMarquee: boolean;
   showChapters: boolean;
   showSocialCards: boolean;
+  showWorkWithMe?: boolean;
+  showTestimonials?: boolean;
   showTrainJourney: boolean;
   showToolkit: boolean;
   showZapLinkFrame: boolean;
@@ -75,8 +81,16 @@ export interface SeoConfig {
   aboutTitle: string;
   workTitle: string;
   nowTitle: string;
+  notesTitle?: string;
   contactTitle: string;
   metaDescription: string;
+  homeDescription?: string;
+  aboutDescription?: string;
+  workDescription?: string;
+  nowDescription?: string;
+  notesDescription?: string;
+  contactDescription?: string;
+  ogImage?: string;
 }
 
 export interface FooterConfig {
@@ -99,6 +113,9 @@ export interface SiteContent {
     statusBadgePrefix: string;
     statusBadgeText: string;
     statusBadgeTag: string;
+    availabilityText?: string;
+    resumeUrl?: string;
+    bookingUrl?: string;
     portraitUrl: string;
     email: string;
     socialLinks: SocialLink[];
@@ -125,6 +142,8 @@ export interface SiteContent {
   learningAreas: LearningJourneyArea[];
   projects: ProjectItem[];
   startups: StartupItem[];
+  services?: ServiceOffering[];
+  testimonials?: TestimonialItem[];
   capabilities: CapabilityItem[];
   processSteps: ProcessStepItem[];
   skillCategories: SkillCategory[];
@@ -208,10 +227,13 @@ export const DEFAULT_SITE_CONTENT: SiteContent = {
     heroAccent: 'I build AI that runs real work.',
     heroIntro:
       'Entrepreneur, AI Developer, and Co-Founder of VECTORA AI. I build AI agents, business automation workflows, and live web tools that turn real-world bottlenecks into working software.',
-    heroRoles: ['Entrepreneur', 'AI Developer', 'AI Builder', 'Problem Solver'],
+    heroRoles: ['AI Developer', 'Entrepreneur', 'AI Builder', 'Problem Solver'],
     statusBadgePrefix: 'Now',
     statusBadgeText: 'building VECTORA AI',
     statusBadgeTag: 'Active',
+    availabilityText: PERSONAL_PROFILE.availabilityText,
+    resumeUrl: PERSONAL_PROFILE.resumeUrl,
+    bookingUrl: PERSONAL_PROFILE.bookingUrl,
     portraitUrl: PERSONAL_PROFILE.portraitUrl,
     email: PERSONAL_PROFILE.email,
     socialLinks: PERSONAL_PROFILE.socialLinks.map((s) => ({ ...s })),
@@ -272,11 +294,18 @@ export const DEFAULT_SITE_CONTENT: SiteContent = {
     publishState: 'published',
     technologies: [...p.technologies],
     features: [...p.features],
+    resultMetrics: p.resultMetrics ? [...p.resultMetrics] : [],
+    gallery: p.gallery ? [...p.gallery] : [],
   })),
   startups: STARTUPS.map((s) => ({
     ...s,
     services: [...s.services],
   })),
+  services: SERVICE_OFFERINGS.map((srv) => ({
+    ...srv,
+    includes: [...srv.includes],
+  })),
+  testimonials: TESTIMONIALS.map((t) => ({ ...t })),
   capabilities: [
     {
       id: 'cap-whatsapp',
@@ -344,6 +373,7 @@ export const DEFAULT_SITE_CONTENT: SiteContent = {
   journalEntries: JOURNAL_ENTRIES.map((j) => ({
     ...j,
     notes: [...j.notes],
+    body: j.body ? [...j.body] : [],
   })),
   socialCards: SOCIAL_PROFILE_CARDS.map((card) => ({
     ...card,
@@ -354,6 +384,8 @@ export const DEFAULT_SITE_CONTENT: SiteContent = {
     showMarquee: true,
     showChapters: true,
     showSocialCards: true,
+    showWorkWithMe: true,
+    showTestimonials: true,
     showTrainJourney: true,
     showToolkit: true,
     showZapLinkFrame: true,
@@ -364,15 +396,29 @@ export const DEFAULT_SITE_CONTENT: SiteContent = {
   },
   seo: {
     homeTitle: 'Abhinav Kumar — Entrepreneur, AI Developer & Builder',
-    aboutTitle: 'About · Abhinav Kumar',
-    workTitle: 'Work · Abhinav Kumar',
-    nowTitle: 'Now · Abhinav Kumar',
-    contactTitle: 'Contact · Abhinav Kumar',
+    aboutTitle: 'About · Abhinav Kumar — Entrepreneur & AI Builder',
+    workTitle: 'Work · Abhinav Kumar — AI Agents, Automations & ZapLink',
+    nowTitle: 'Now · Abhinav Kumar — Building VECTORA AI & S³AI+',
+    notesTitle: 'Notes · Abhinav Kumar — AI Systems & Automation Writing',
+    contactTitle: 'Contact · Abhinav Kumar — Start an AI or Automation Build',
     metaDescription:
       'Portfolio of Abhinav Kumar — Entrepreneur, AI Developer, AI Builder & Co-Founder of VECTORA AI.',
+    homeDescription:
+      'Abhinav Kumar builds AI agents, n8n workflow automations, voice systems, and live web tools like ZapLink. Co-Founder of VECTORA AI.',
+    aboutDescription:
+      'Learn about Abhinav Kumar — journey from NCC and BCC to Python full-stack AI development and co-building VECTORA AI.',
+    workDescription:
+      'Explore 11 shipped AI agents, business automation pipelines, interactive system blueprints, and ZapLink live on Vercel.',
+    nowDescription:
+      'What Abhinav Kumar is building right now: VECTORA AI (Vectorai.tech), S³AI+, services, and practical AI builds.',
+    notesDescription:
+      'Short technical notes by Abhinav Kumar on building reliable AI workflows, agents, n8n pipelines, and focused web apps.',
+    contactDescription:
+      'Work with Abhinav Kumar on WhatsApp AI agents, business workflow automation, or custom AI web apps. Score your brief or book a call.',
+    ogImage: '/assets/og/og-portfolio.png',
   },
   footer: {
-    availabilityText: 'Taking on new AI & automation builds',
+    availabilityText: '2 slots open for January',
     farewellHeading: 'See you',
     farewellAccent: 'around.',
     copyrightText: 'Abhinav Kumar · Built with precision',

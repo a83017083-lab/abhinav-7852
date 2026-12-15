@@ -3,20 +3,31 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Abhinav Kumar — Entrepreneur &amp; AI Developer</title>
+    <title>Abhinav Kumar — Entrepreneur, AI Developer &amp; Builder</title>
     <meta
       name="description"
-      content="Personal portfolio of Abhinav Kumar — Entrepreneur, AI Developer, AI Builder, and Problem Solver building intelligent systems, automation solutions, and technology-driven products."
+      content="Personal portfolio of Abhinav Kumar — Entrepreneur, AI Developer, and Co-Founder of VECTORA AI building AI agents, n8n business automations, and live web tools."
     />
-    <meta property="og:title" content="Abhinav Kumar — Entrepreneur &amp; AI Developer" />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://abhinavkumar.vercel.app/" />
+    <meta property="og:site_name" content="Abhinav Kumar" />
+    <meta property="og:title" content="Abhinav Kumar — Entrepreneur, AI Developer &amp; Builder" />
     <meta
       property="og:description"
-      content="Building AI-powered solutions, intelligent automation systems, and technology-driven products that turn real-world problems into practical innovations."
+      content="Building AI-powered agents, intelligent automation workflows, and focused web products like ZapLink."
     />
     <meta property="og:type" content="website" />
-    <meta property="og:image" content="/icon-512.png" />
+    <meta property="og:url" content="https://abhinavkumar.vercel.app/" />
+    <meta property="og:image" content="/assets/og/og-portfolio.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:image" content="/icon-512.png" />
+    <meta name="twitter:title" content="Abhinav Kumar — Entrepreneur, AI Developer &amp; Builder" />
+    <meta
+      name="twitter:description"
+      content="Building AI-powered agents, intelligent automation workflows, and focused web products like ZapLink."
+    />
+    <meta name="twitter:image" content="/assets/og/og-portfolio.png" />
     <meta name="theme-color" content="#000000" />
     <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
@@ -29,6 +40,37 @@
       href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Geist:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('portfolio_theme');
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var dark = saved === 'dark' ? true : saved === 'light' ? false : prefersDark;
+          document.documentElement.classList.toggle('dark', dark);
+          var themeMeta = document.querySelector('meta[name="theme-color"]');
+          if (themeMeta) themeMeta.setAttribute('content', dark ? '#000000' : '#F2F4F1');
+        } catch (e) {}
+      })();
+    </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Person",
+        "name": "Abhinav Kumar",
+        "jobTitle": "Entrepreneur & AI Developer",
+        "description": "Entrepreneur, AI Developer, AI Builder, and Co-Founder of VECTORA AI building AI agents, business automation systems, and web tools.",
+        "email": "mailto:a83017083@gmail.com",
+        "sameAs": [
+          "https://github.com/a83017083-lab",
+          "https://www.instagram.com/abhinavbuilds0",
+          "https://www.linkedin.com/in/abhinav-kumar-ai/"
+        ],
+        "worksFor": {
+          "@type": "Organization",
+          "name": "VECTORA AI"
+        }
+      }
+    </script>
   </head>
   <body class="antialiased">
     <div id="root"></div>

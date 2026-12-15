@@ -177,6 +177,7 @@ const SYSTEM_BLUEPRINTS: SystemBlueprint[] = [
 
 interface SystemsAndNotesSectionProps {
   onSelectProject: (project: ProjectItem) => void;
+  onOpenNote?: (slug: string) => void;
   projects?: ProjectItem[];
   journalEntries?: JournalEntry[];
   showBlueprints?: boolean;
@@ -185,6 +186,7 @@ interface SystemsAndNotesSectionProps {
 
 export const SystemsAndNotesSection: React.FC<SystemsAndNotesSectionProps> = ({
   onSelectProject,
+  onOpenNote,
   projects,
   journalEntries,
   showBlueprints = true,
@@ -461,6 +463,22 @@ export const SystemsAndNotesSection: React.FC<SystemsAndNotesSectionProps> = ({
                       </li>
                     ))}
                   </ul>
+
+                  {onOpenNote && (
+                    <div className="mt-4 pt-3 border-t border-[var(--border)]">
+                      <a
+                        href={`/notes/${entry.slug || entry.id}`}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          onOpenNote(entry.slug || entry.id);
+                        }}
+                        className="group inline-flex items-center gap-1.5 font-mono text-[10.5px] font-medium tracking-[0.14em] text-[var(--accent)] uppercase"
+                      >
+                        <span>Read full note</span>
+                        <ArrowUpRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                      </a>
+                    </div>
+                  )}
                 </article>
               </SpotlightCard>
             </Reveal>

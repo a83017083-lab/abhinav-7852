@@ -22,6 +22,7 @@ export interface DataFlowItem {
 
 export interface ProjectItem {
   id: string;
+  slug?: string;
   number: string;
   title: string;
   category: ProjectCategory;
@@ -30,13 +31,18 @@ export interface ProjectItem {
   shortDescription: string;
   fullDescription: string;
   liveUrl?: string;
+  repoUrl?: string;
+  walkthroughUrl?: string;
   previewImage?: string;
+  gallery?: string[];
   previewCaption: string;
   isPreviewPlaceholder: boolean;
   isIllustrativeArchitecture: boolean;
   hasDedicatedZapLinkBrand?: boolean;
   problemStatement: string;
   solutionOverview: string;
+  outcome?: string;
+  resultMetrics?: string[];
   features: string[];
   technologies: string[];
   integrations: string[];
@@ -45,9 +51,31 @@ export interface ProjectItem {
   dataFlow: DataFlowItem[];
   testingAndErrorHandling: string;
   deploymentInfo: string;
+  featured?: boolean;
+  order?: number;
+  publishDate?: string;
   publishState?: PublishState;
   scheduledPublishAt?: string;
   updatedAt?: string;
+}
+
+export interface ServiceOffering {
+  id: string;
+  title: string;
+  tagline: string;
+  priceRange: string;
+  turnaround: string;
+  summary: string;
+  includes: string[];
+}
+
+export interface TestimonialItem {
+  id: string;
+  quote: string;
+  name: string;
+  role: string;
+  company: string;
+  isPlaceholder?: boolean;
 }
 
 export interface ChapterPublishConfig {
@@ -135,11 +163,15 @@ export interface SkillCategory {
 
 export interface JournalEntry {
   id: string;
+  slug?: string;
   title: string;
   topic: string;
   statusLabel: string;
+  publishedAt?: string;
+  readTime?: string;
   summary: string;
   notes: string[];
+  body?: string[];
 }
 
 export interface SocialProfileMetric {
@@ -162,6 +194,8 @@ export interface SectionVisibilityConfig {
   showMarquee: boolean;
   showChapters: boolean;
   showSocialCards: boolean;
+  showWorkWithMe?: boolean;
+  showTestimonials?: boolean;
   showTrainJourney: boolean;
   showToolkit: boolean;
   showZapLinkFrame: boolean;
@@ -176,8 +210,16 @@ export interface SeoConfig {
   aboutTitle: string;
   workTitle: string;
   nowTitle: string;
+  notesTitle?: string;
   contactTitle: string;
   metaDescription: string;
+  homeDescription?: string;
+  aboutDescription?: string;
+  workDescription?: string;
+  nowDescription?: string;
+  notesDescription?: string;
+  contactDescription?: string;
+  ogImage?: string;
 }
 
 export interface FooterConfig {
@@ -200,6 +242,9 @@ export interface SiteContent {
     statusBadgePrefix: string;
     statusBadgeText: string;
     statusBadgeTag: string;
+    availabilityText?: string;
+    resumeUrl?: string;
+    bookingUrl?: string;
     portraitUrl: string;
     email: string;
     socialLinks: SocialLink[];
@@ -226,6 +271,8 @@ export interface SiteContent {
   learningAreas: LearningJourneyArea[];
   projects: ProjectItem[];
   startups: StartupItem[];
+  services?: ServiceOffering[];
+  testimonials?: TestimonialItem[];
   capabilities: CapabilityItem[];
   processSteps: ProcessStepItem[];
   skillCategories: SkillCategory[];
@@ -309,12 +356,20 @@ export interface AdminSecurityInfo {
   updatedAt: string | null;
 }
 
+export interface NextScheduledItem {
+  type: 'project' | 'chapter';
+  id: string;
+  title: string;
+  scheduledPublishAt: string;
+}
+
 export interface AdminDashboardPayload {
   content: SiteContent;
   inquiries: AdminInquiry[];
   auditLogs: AuditLogEntry[];
   signInLogs: SignInLogEntry[];
   media: MediaAsset[];
+  nextScheduledPublish?: NextScheduledItem | null;
   security: AdminSecurityInfo;
 }
 

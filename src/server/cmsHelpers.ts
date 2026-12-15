@@ -115,6 +115,7 @@ function stableJson(value: unknown): string {
 export function computeProjectChangedFields(prev: ProjectItem, next: ProjectItem): string[] {
   const fields: Array<keyof ProjectItem> = [
     'title',
+    'slug',
     'number',
     'category',
     'categoryDisplay',
@@ -125,14 +126,22 @@ export function computeProjectChangedFields(prev: ProjectItem, next: ProjectItem
     'fullDescription',
     'problemStatement',
     'solutionOverview',
+    'outcome',
+    'resultMetrics',
     'features',
     'technologies',
     'integrations',
     'liveUrl',
+    'repoUrl',
+    'walkthroughUrl',
     'previewImage',
+    'gallery',
     'previewCaption',
     'testingAndErrorHandling',
     'deploymentInfo',
+    'featured',
+    'order',
+    'publishDate',
   ];
   const changed: string[] = [];
   for (const field of fields) {
@@ -203,6 +212,8 @@ export function computeChangedFields(prev: SiteContent, next: SiteContent): stri
   const listFields: Array<keyof SiteContent> = [
     'learningAreas',
     'startups',
+    'services',
+    'testimonials',
     'capabilities',
     'processSteps',
     'skillCategories',
@@ -216,6 +227,64 @@ export function computeChangedFields(prev: SiteContent, next: SiteContent): stri
   }
 
   return changes.slice(0, 60);
+}
+
+export interface NextScheduledItem {
+  type: 'project' | 'chapter';
+  id: string;
+  title: string;
+  scheduledPublishAt: string;
+}
+
+/**
+ * Finds the earliest upcoming scheduled project or chapter publish time after nowMs.
+ */
+export function getNextScheduledItem(
+  content: SiteContent,
+  nowMs: number = Date.now()
+): NextScheduledItem | null {
+  const upcoming: Array<NextScheduledItem & { ts: number }> = [];
+
+  for (const project of content.projects) {
+    if (normalizePublishState(project.publishState) === 'scheduled' && project.scheduledPublishAt) {
+      const ts = Date.parse(project.scheduledPublishAt);
+      if (!Number.isNaN(ts) && ts > nowMs) {
+        upcoming.push({
+          type: 'project',
+          id: project.id,
+          title: project.title,
+          scheduledPublishAt: project.scheduledPublishAt,
+          ts,
+        });
+      }
+    }
+  }
+
+  const chapterLabels: Record<'about' | 'work' | 'now', string> = {
+    about: 'Chapter 01 · About',
+    work: 'Chapter 02 · Work',
+    now: 'Chapter 03 · Now',
+  };
+  for (const key of ['about', 'work', 'now'] as const) {
+    const ch = content.chapters?.[key];
+    if (ch && normalizePublishState(ch.publishState) === 'scheduled' && ch.scheduledPublishAt) {
+      const ts = Date.parse(ch.scheduledPublishAt);
+      if (!Number.isNaN(ts) && ts > nowMs) {
+        upcoming.push({
+          type: 'chapter',
+          id: key,
+          title: chapterLabels[key],
+          scheduledPublishAt: ch.scheduledPublishAt,
+          ts,
+        });
+      }
+    }
+  }
+
+  if (upcoming.length === 0) return null;
+  upcoming.sort((a, b) => a.ts - b.ts);
+  const { ts: _ts, ...earliest } = upcoming[0];
+  return earliest;
 }
 
 export interface ValidatedImageResult {

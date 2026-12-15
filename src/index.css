@@ -37,6 +37,9 @@
   --btn-solid-hover: #000000;
   --header-scrolled: rgba(250, 251, 249, 0.84);
   --serif-stroke: rgba(28, 29, 32, 0.28);
+  --gold-shimmer-base: #7E5600;
+  --gold-shimmer-peak: #CC991E;
+  --gold-shimmer-deep: #5F3F00;
   --e-reveal: cubic-bezier(0.16, 1, 0.3, 1);
   --e-soft: cubic-bezier(0.16, 1, 0.3, 1);
   color-scheme: light;
@@ -78,6 +81,9 @@
   --btn-solid-hover: #FFFFFF;
   --header-scrolled: rgba(10, 10, 11, 0.78);
   --serif-stroke: rgba(242, 244, 241, 0.28);
+  --gold-shimmer-base: #E8C96D;
+  --gold-shimmer-peak: #FFF7DA;
+  --gold-shimmer-deep: #D2AD43;
   color-scheme: dark;
 }
 
@@ -131,10 +137,136 @@
   letter-spacing: -0.015em;
 }
 
+/* Automatic refined metallic champagne-gold shimmer on editorial italic accents */
+@keyframes gold-sheen-glide {
+  0%, 100% {
+    background-position: 115% 50%;
+  }
+  50% {
+    background-position: -15% 50%;
+  }
+}
+
+.gold-italic-shimmer,
+.font-serif-editorial em.italic {
+  display: inline;
+  transition: filter 0.35s var(--e-soft), transform 0.35s var(--e-soft);
+}
+
+@supports (-webkit-background-clip: text) or (background-clip: text) {
+  .gold-italic-shimmer:not(:has(.reveal-word-glyph)),
+  .gold-italic-shimmer .reveal-word-glyph,
+  .font-serif-editorial em.italic.text-\[var\(--accent\)\]:not(:has(.reveal-word-glyph)),
+  .font-serif-editorial em.italic.text-\[var\(--accent\)\] .reveal-word-glyph,
+  .font-serif-editorial em.italic.text-\[\#FFE38A\]:not(:has(.reveal-word-glyph)),
+  .font-serif-editorial em.italic.text-\[\#FFE38A\] .reveal-word-glyph {
+    display: inline-block;
+    padding-right: 0.09em;
+    margin-right: -0.05em;
+    background-image: linear-gradient(
+      110deg,
+      var(--gold-shimmer-base) 0%,
+      var(--gold-shimmer-base) 36%,
+      var(--gold-shimmer-peak) 50%,
+      var(--gold-shimmer-deep) 64%,
+      var(--gold-shimmer-base) 100%
+    );
+    background-size: 260% 100%;
+    background-position: 115% 50%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    animation: gold-sheen-glide 7.5s ease-in-out infinite;
+  }
+}
+
+/* Smooth kinetic slot-roll typography hover for nav items, CTAs, and chapter links */
+.font-roll-wrap {
+  position: relative;
+  display: inline-grid;
+  overflow: hidden;
+  line-height: 1.25;
+  vertical-align: middle;
+}
+
+.font-roll-primary,
+.font-roll-secondary {
+  grid-area: 1 / 1;
+  display: inline-block;
+  transition: transform 0.38s var(--e-reveal), opacity 0.32s var(--e-soft);
+  will-change: transform;
+}
+
+.font-roll-primary {
+  transform: translate3d(0, 0%, 0);
+}
+
+.font-roll-secondary {
+  transform: translate3d(0, 112%, 0);
+}
+
+.group:hover .font-roll-primary,
+.group:focus-visible .font-roll-primary {
+  transform: translate3d(0, -112%, 0);
+}
+
+.group:hover .font-roll-secondary,
+.group:focus-visible .font-roll-secondary {
+  transform: translate3d(0, 0%, 0);
+}
+
+/* Editorial sliding hairline underline on text links */
+.font-underline-glide {
+  position: relative;
+  display: inline-block;
+  transition: color 0.3s var(--e-soft);
+}
+
+.font-underline-glide::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 1px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: right center;
+  transition: transform 0.38s var(--e-reveal);
+}
+
+.font-underline-glide:hover::after,
+.font-underline-glide:focus-visible::after,
+.group:hover .font-underline-glide::after {
+  transform: scaleX(1);
+  transform-origin: left center;
+}
+
+/* Subtle tracking expansion & color transition for interactive headings and labels */
+.font-tracking-hover {
+  transition:
+    color 0.32s var(--e-soft),
+    letter-spacing 0.42s var(--e-reveal),
+    transform 0.35s var(--e-reveal);
+}
+
+.group:hover .font-tracking-hover,
+.font-tracking-hover:hover {
+  letter-spacing: 0.01em;
+}
+
 .serif-outline {
   font-family: var(--font-display);
   color: transparent;
   -webkit-text-stroke: 1px var(--serif-stroke);
+  transition: color 0.38s var(--e-soft), -webkit-text-stroke-color 0.38s var(--e-soft), transform 0.38s var(--e-reveal);
+}
+
+.serif-outline-interactive:hover {
+  color: var(--accent);
+  -webkit-text-stroke-color: var(--accent);
+  transform: translateY(-2px);
 }
 
 /* Signature Reference Warm-Gold Atmospheric Color Grading across ALL Pages */
@@ -273,29 +405,94 @@
   animation-play-state: paused;
 }
 
-/* Gentle Levitation for Hero Floating Chips */
-@keyframes float-gentle {
+/* Exact Reference Orbital Bobbing for Floating Portrait Chips */
+@keyframes bob {
+  0%, 100% {
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+    translate: 0px 0px;
+  }
+  25% {
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+    translate: 7px -6px;
+  }
+  50% {
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+    translate: 0px -12px;
+  }
+  75% {
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+    translate: -7px -6px;
+  }
+}
+
+@keyframes pc-float {
   0%, 100% {
     transform: translate3d(0, 0, 0);
   }
   50% {
-    transform: translate3d(0, -7px, 0);
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+@keyframes cf-float {
+  0%, 100% {
+    translate: 0px 0px;
+  }
+  50% {
+    translate: 0px -9px;
+  }
+}
+
+@keyframes glow-drift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(4%, -4%, 0) scale(1.14) rotate(6deg);
+  }
+}
+
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 227, 138, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 7px rgba(255, 227, 138, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 227, 138, 0);
   }
 }
 
 .animate-float-a {
-  animation: float-gentle 5.2s ease-in-out infinite;
+  animation: bob 6.2s ease-in-out infinite;
 }
 
 .animate-float-b {
-  animation: float-gentle 6.1s ease-in-out 0.9s infinite;
+  animation: bob 7.1s ease-in-out 1.1s infinite;
 }
 
 .animate-float-c {
-  animation: float-gentle 5.6s ease-in-out 1.6s infinite;
+  animation: bob 6.6s ease-in-out 2.2s infinite;
 }
 
-/* Rotating Circular Stamp & Flying Plane in Skyline Footer */
+.animate-pc-float {
+  animation: pc-float 4.6s ease-in-out infinite;
+}
+
+.animate-cf-float {
+  animation: cf-float 5.2s ease-in-out infinite;
+}
+
+.animate-glow-drift {
+  animation: glow-drift 14s ease-in-out infinite;
+}
+
+.animate-pulse-ring {
+  animation: pulse-ring 2.4s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+}
+
+/* Rotating Circular Stamp, Skyline Traffic & Ambient Motion */
 @keyframes spin-slow {
   from {
     transform: rotate(0deg);
@@ -310,7 +507,43 @@
     transform: translate3d(0, 0, 0);
   }
   50% {
-    transform: translate3d(14px, -5px, 0);
+    transform: translate3d(18px, -7px, 0);
+  }
+}
+
+@keyframes sky-cloud-a {
+  0% {
+    transform: translate3d(-160px, 0, 0);
+  }
+  100% {
+    transform: translate3d(1380px, 0, 0);
+  }
+}
+
+@keyframes sky-cloud-b {
+  0% {
+    transform: translate3d(1320px, 0, 0);
+  }
+  100% {
+    transform: translate3d(-220px, 0, 0);
+  }
+}
+
+@keyframes sky-train {
+  0% {
+    transform: translate3d(1380px, 0, 0);
+  }
+  100% {
+    transform: translate3d(-320px, 0, 0);
+  }
+}
+
+@keyframes sky-birds {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(28px, -8px, 0);
   }
 }
 
@@ -333,8 +566,28 @@
   animation: spin-slow 28s linear infinite;
 }
 
+.animate-fan-ring {
+  animation: spin-slow 38s linear infinite;
+}
+
 .animate-plane-drift {
   animation: plane-drift 6.5s ease-in-out infinite;
+}
+
+.animate-sky-cloud-a {
+  animation: sky-cloud-a 58s linear infinite;
+}
+
+.animate-sky-cloud-b {
+  animation: sky-cloud-b 74s linear infinite;
+}
+
+.animate-sky-train {
+  animation: sky-train 18s linear infinite;
+}
+
+.animate-sky-birds {
+  animation: sky-birds 7.5s ease-in-out infinite;
 }
 
 .animate-eq-1 {
@@ -355,6 +608,15 @@
 .animate-signal-dash {
   stroke-dasharray: 6 10;
   animation: signal-dash 1.8s linear infinite;
+}
+
+/* 3D Perspective Depth Container */
+.perspective-1000 {
+  perspective: 1000px;
+}
+
+.preserve-3d {
+  transform-style: preserve-3d;
 }
 
 /* Train-Window Journey Parallax Layers & Rising Coffee Steam */
@@ -441,8 +703,17 @@
   .animate-float-a,
   .animate-float-b,
   .animate-float-c,
+  .animate-pc-float,
+  .animate-cf-float,
+  .animate-glow-drift,
+  .animate-pulse-ring,
   .animate-spin-slow,
+  .animate-fan-ring,
   .animate-plane-drift,
+  .animate-sky-cloud-a,
+  .animate-sky-cloud-b,
+  .animate-sky-train,
+  .animate-sky-birds,
   .animate-eq-1,
   .animate-eq-2,
   .animate-eq-3,
@@ -451,8 +722,35 @@
   .train-layer-hills,
   .train-layer-poles,
   .train-steam-a,
-  .train-steam-b {
+  .train-steam-b,
+  .gold-italic-shimmer,
+  .gold-italic-shimmer .reveal-word-glyph,
+  .font-serif-editorial em.italic,
+  .font-serif-editorial em.italic .reveal-word-glyph {
     animation: none !important;
+  }
+
+  .gold-italic-shimmer,
+  .gold-italic-shimmer .reveal-word-glyph,
+  .font-serif-editorial em.italic.text-\[var\(--accent\)\],
+  .font-serif-editorial em.italic.text-\[var\(--accent\)\] .reveal-word-glyph,
+  .font-serif-editorial em.italic.text-\[\#FFE38A\],
+  .font-serif-editorial em.italic.text-\[\#FFE38A\] .reveal-word-glyph {
+    background: none !important;
+    -webkit-background-clip: initial !important;
+    background-clip: initial !important;
+    color: var(--accent) !important;
+    -webkit-text-fill-color: var(--accent) !important;
+  }
+
+  .group:hover .font-roll-primary,
+  .group:focus-visible .font-roll-primary {
+    transform: none !important;
+  }
+
+  .group:hover .font-roll-secondary,
+  .group:focus-visible .font-roll-secondary {
+    transform: translate3d(0, 112%, 0) !important;
   }
 
   *,

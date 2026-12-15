@@ -138,6 +138,10 @@ export const SocialProfileCards: React.FC<SocialProfileCardsProps> = ({
                     <img
                       src={card.avatarUrl}
                       alt={`${card.platform} profile avatar for Abhinav Kumar`}
+                      loading="lazy"
+                      decoding="async"
+                      width={48}
+                      height={48}
                       referrerPolicy="no-referrer"
                       className="h-full w-full rounded-full border-2 border-[var(--surface)] object-cover object-top"
                     />
@@ -164,7 +168,7 @@ export const SocialProfileCards: React.FC<SocialProfileCardsProps> = ({
                 >
                   {card.metrics.map((metric) => (
                     <div key={metric.label} className="min-w-0">
-                      <p className="font-serif-editorial text-3xl leading-none tabular-nums text-[var(--ink)] sm:text-[34px]">
+                      <p className="font-serif-editorial text-2xl leading-[1.15] tabular-nums text-[var(--ink)] sm:text-[32px]">
                         {metric.value}
                       </p>
                       <p className="mt-2 font-mono text-[10px] tracking-[0.14em] text-[var(--muted)] uppercase">

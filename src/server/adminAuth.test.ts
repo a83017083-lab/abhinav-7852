@@ -12,6 +12,7 @@ import {
   hashPassword,
   hashRecoveryCode,
   isSafePublicUrl,
+  parseCookieHeader,
   signToken,
   validatePasswordStrength,
   validateUsername,
@@ -63,12 +64,27 @@ test('TOTP accepts ±1 clock drift window and rejects invalid codes', () => {
   assert.ok(uri.includes(`secret=${secret}`));
 });
 
-test('scrypt password hashing verifies valid passwords and rejects wrong ones', () => {
+test('bcrypt password hashing verifies valid passwords, rejects wrong ones, and supports legacy scrypt hashes', () => {
   const hash = hashPassword('Vectora#2026Secure');
-  assert.ok(hash.startsWith('scrypt$'));
+  assert.match(hash, /^\$2[aby]\$12\$/);
   assert.equal(verifyPassword('Vectora#2026Secure', hash), true);
   assert.equal(verifyPassword('Vectora#2026Wrong', hash), false);
   assert.equal(verifyPassword('anything', 'invalid-format'), false);
+
+  // Legacy scrypt$ format remains verifiable for zero-downtime migration
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync('Legacy#Pass2026', salt, 64).toString('hex');
+  const legacyHash = `scrypt$${salt}$${derived}`;
+  assert.equal(verifyPassword('Legacy#Pass2026', legacyHash), true);
+  assert.equal(verifyPassword('Wrong#Pass2026', legacyHash), false);
+});
+
+test('parseCookieHeader parses multiple cookies safely', () => {
+  const cookies = parseCookieHeader('theme=dark; admin_session=abc.def%3D123; foo=bar');
+  assert.equal(cookies.theme, 'dark');
+  assert.equal(cookies.admin_session, 'abc.def=123');
+  assert.equal(cookies.foo, 'bar');
+  assert.deepEqual(parseCookieHeader(undefined), {});
 });
 
 test('username and password validators enforce secure bounds', () => {

@@ -109,26 +109,21 @@ export interface StoredAdminSession {
   expiresAt: number;
 }
 
+// Sessions are persisted strictly in server-issued httpOnly cookies (never localStorage/sessionStorage).
 export function readStoredSession(): StoredAdminSession | null {
   try {
-    const raw = window.sessionStorage.getItem(ADMIN_SESSION_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as StoredAdminSession;
-    if (!parsed?.token || !parsed.expiresAt || parsed.expiresAt <= Date.now()) {
-      window.sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
-      return null;
-    }
-    return parsed;
+    window.sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
   } catch {
-    return null;
+    // ignore
   }
+  return null;
 }
 
-export function saveStoredSession(session: StoredAdminSession): void {
+export function saveStoredSession(_session: StoredAdminSession): void {
   try {
-    window.sessionStorage.setItem(ADMIN_SESSION_STORAGE_KEY, JSON.stringify(session));
+    window.sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
   } catch {
-    // ignore storage errors
+    // ignore
   }
 }
 
@@ -140,12 +135,29 @@ export function clearStoredSession(): void {
   }
 }
 
+export async function fetchCookieSession(): Promise<StoredAdminSession | null> {
+  try {
+    const data = await adminApiFetch<{
+      authenticated: boolean;
+      username: string;
+      expiresAt: number;
+    }>('/api/admin/auth/me');
+    if (data.authenticated && data.username) {
+      return { token: '', username: data.username, expiresAt: data.expiresAt };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function checkBackendHealth(): Promise<BackendHealthStatus> {
   const base = getApiBaseUrl();
   const started = performance.now();
   try {
     const res = await fetch(`${base}/api/health`, {
       cache: 'no-store',
+      credentials: 'include',
       signal: AbortSignal.timeout(4500),
     });
     if (!res.ok) return { reachable: false };
@@ -175,7 +187,9 @@ export async function adminApiFetch<T>(
 ): Promise<T> {
   const base = getApiBaseUrl();
   const apiKey = (import.meta.env.VITE_ADMIN_API_KEY || '').trim();
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'XMLHttpRequest',
+  };
 
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
@@ -190,6 +204,7 @@ export async function adminApiFetch<T>(
   const res = await fetch(`${base}${path}`, {
     method: options.method ?? 'GET',
     headers,
+    credentials: 'include',
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     cache: 'no-store',
   });

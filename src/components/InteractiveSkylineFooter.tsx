@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import { PERSONAL_PROFILE } from '../data/portfolio';
 import type { SiteContent } from '../data/siteContent';
+import { resolveMediaUrl } from '../utils/publicApi';
+import { RevealLine, SlotRollText } from './MotionPrimitives';
 
 interface InteractiveSkylineFooterProps {
   onNavigate: (sectionId: string) => void;
@@ -53,10 +55,12 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
 
   const brandMark = siteContent?.profile.brandMark || 'Abhinav';
   const email = siteContent?.profile.email || PERSONAL_PROFILE.email;
-  const portraitUrl = siteContent?.profile.portraitUrl || PERSONAL_PROFILE.portraitUrl;
+  const portraitUrl = resolveMediaUrl(siteContent?.profile.portraitUrl || PERSONAL_PROFILE.portraitUrl);
   const socialLinks = siteContent?.profile.socialLinks || PERSONAL_PROFILE.socialLinks;
   const availabilityText =
-    siteContent?.footer.availabilityText || 'Taking on new AI & automation builds';
+    siteContent?.profile.availabilityText ||
+    siteContent?.footer.availabilityText ||
+    '2 slots open for January';
   const farewellHeading = siteContent?.footer.farewellHeading || 'See you';
   const farewellAccent = siteContent?.footer.farewellAccent || 'around.';
   const copyrightText = siteContent?.footer.copyrightText || 'Abhinav Kumar · Built with precision';
@@ -72,6 +76,8 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
       onNavigate('about');
     } else if (q.includes('work') || q.includes('project') || q.includes('zap') || q.includes('agent')) {
       onNavigate('work');
+    } else if (q.includes('note') || q.includes('blog') || q.includes('post') || q.includes('write')) {
+      onNavigate('notes');
     } else if (q.includes('now') || q.includes('venture') || q.includes('startup') || q.includes('vectora')) {
       onNavigate('now');
     } else if (q.includes('contact') || q.includes('talk') || q.includes('mail') || q.includes('hire')) {
@@ -83,6 +89,7 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
   };
 
   const handleSkylineMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     if (!skylineRef.current) return;
     const rect = skylineRef.current.getBoundingClientRect();
     const ratio = (e.clientX - rect.left) / Math.max(rect.width, 1);
@@ -91,24 +98,26 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
 
   return (
     <footer className="border-t border-[var(--border)] bg-[var(--bg)] text-[var(--ink)]">
-      {/* Upper Editorial Footer Section */}
-      <div className="mx-auto max-w-[1160px] px-5 pt-16 pb-12 sm:px-8 sm:pt-20">
+      {/* Unified Single Footer Section (Brand + Quick Jump + Contact + Compact Sign-Off Row) */}
+      <div className="mx-auto max-w-[1160px] px-5 pt-14 pb-10 sm:px-8 sm:pt-18">
         <div className="grid grid-cols-1 gap-10 md:grid-cols-12">
-          {/* Col 1: Brand Identity */}
-          <div className="md:col-span-3">
+          {/* Col 1: Brand Identity + Live Availability */}
+          <div className="md:col-span-4">
             <p className="text-2xl font-bold tracking-tight text-[var(--ink)]">
               {brandMark}
               <span className="text-[var(--accent)]">.</span>
             </p>
-            <p className="mt-3 text-xs leading-relaxed text-[var(--muted)]">
-              Entrepreneur &amp; AI Developer
-              <br />
-              Co-Founder, VECTORA AI
+            <p className="mt-2.5 text-xs leading-relaxed text-[var(--muted)]">
+              Entrepreneur &amp; AI Developer · Co-Founder, VECTORA AI
+            </p>
+            <p className="mt-4 inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 py-1 font-mono text-[10px] tracking-[0.14em] text-[var(--muted)] uppercase">
+              <span className="animate-pulse-ring h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
+              <span>{availabilityText}</span>
             </p>
           </div>
 
-          {/* Col 2: Quick Jump Search + Links */}
-          <div className="md:col-span-5">
+          {/* Col 2: Quick Jump Search + Public Navigation Links */}
+          <div className="md:col-span-4">
             <p className="font-mono text-[10px] tracking-[0.18em] text-[var(--muted)] uppercase">
               Explore
             </p>
@@ -123,7 +132,7 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
                 value={jumpQuery}
                 onChange={(e) => setJumpQuery(e.target.value)}
                 aria-label="Jump to a section"
-                placeholder='Where to? Try "work" or "about"'
+                placeholder='Where to? Try "work" or "notes"'
                 className="w-full bg-transparent text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none"
               />
               <button
@@ -138,13 +147,14 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
 
             <nav
               aria-label="Footer navigation"
-              className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[var(--muted)]"
+              className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[var(--muted)]"
             >
               {[
                 { id: 'home', href: '/', label: 'Home' },
                 { id: 'about', href: '/about', label: 'About' },
                 { id: 'work', href: '/work', label: 'Work' },
                 { id: 'now', href: '/now', label: 'Now' },
+                { id: 'notes', href: '/notes', label: 'Notes' },
                 { id: 'contact', href: '/contact', label: 'Contact' },
               ].map((item) => (
                 <a
@@ -154,7 +164,7 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
                     e.preventDefault();
                     onNavigate(item.id);
                   }}
-                  className="transition-colors hover:text-[var(--ink)]"
+                  className="font-underline-glide transition-colors hover:text-[var(--ink)]"
                 >
                   {item.label}
                 </a>
@@ -163,7 +173,7 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
                 href="https://zaplink-lemon.vercel.app/"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 transition-colors hover:text-[var(--accent)]"
+                className="font-underline-glide inline-flex items-center gap-1 transition-colors hover:text-[var(--accent)]"
               >
                 <span>ZapLink</span>
                 <ArrowUpRight className="h-3 w-3" />
@@ -222,32 +232,29 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
                   e.preventDefault();
                   onNavigate('contact');
                 }}
-                className="btn-pill-solid inline-flex h-9 items-center gap-1.5 px-4 text-xs font-medium"
+                className="group btn-pill-solid inline-flex h-9 items-center gap-1.5 px-4 text-xs font-medium"
               >
-                <span>Let&apos;s talk</span>
-                <ArrowUpRight className="h-3.5 w-3.5" />
+                <SlotRollText>Let&apos;s talk</SlotRollText>
+                <ArrowUpRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
               </a>
             </div>
-
-            <p className="mt-4 font-mono text-[10.5px] text-[var(--muted)]">
-              © {new Date().getFullYear()} {copyrightText}
-            </p>
           </div>
         </div>
 
-        {/* Editorial Farewell Strip ("See you around." + Back to top) */}
-        <div className="mt-14 flex flex-col gap-6 border-t border-[var(--border)] pt-10 sm:flex-row sm:items-end sm:justify-between">
+        {/* Integrated Compact Sign-Off Bar (Single Merged Footer — No Second Stacked Band) */}
+        <div className="mt-10 flex flex-col gap-4 border-t border-[var(--border)] pt-6 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 py-1 font-mono text-[10px] tracking-[0.16em] text-[var(--muted)] uppercase">
-              <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
-              <span>{availabilityText}</span>
-            </p>
-            <h2 className="mt-4 text-5xl font-semibold tracking-tight text-[var(--ink)] sm:text-6xl">
-              {farewellHeading}{' '}
-              <em className="font-serif-editorial font-normal italic text-[var(--accent)]">
-                {farewellAccent}
-              </em>
+            <h2 className="text-4xl font-semibold tracking-tight text-[var(--ink)] sm:text-5xl">
+              <RevealLine delay={0.05}>
+                {farewellHeading}{' '}
+                <em className="font-serif-editorial gold-italic-shimmer font-normal italic text-[var(--accent)]">
+                  {farewellAccent}
+                </em>
+              </RevealLine>
             </h2>
+            <p className="mt-2 font-mono text-[10.5px] text-[var(--muted)]">
+              © {new Date().getFullYear()} {copyrightText}
+            </p>
           </div>
 
           <button
@@ -255,13 +262,13 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
             onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
             className="group inline-flex items-center gap-2 self-start font-mono text-[11px] tracking-[0.16em] text-[var(--muted)] uppercase transition-colors hover:text-[var(--ink)] sm:self-end"
           >
-            <span>Back to top</span>
+            <SlotRollText hoverClassName="text-[var(--accent)]">Back to top</SlotRollText>
             <ArrowUp className="h-3.5 w-3.5 transition-transform duration-200 group-hover:-translate-y-0.5" />
           </button>
         </div>
       </div>
 
-      {/* Signature Interactive Light-Paper Skyline Illustration Band (Exact Replica of Reference Footer!) */}
+      {/* Signature Interactive Light-Paper Skyline Illustration Band (Exact Reference Match!) */}
       <div
         ref={skylineRef}
         onPointerMove={handleSkylineMove}
@@ -272,14 +279,26 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
           Move your cursor to light up the skyline
         </p>
 
-        {/* Subtle Architectural Line-Art Skyline SVG with Cursor-Lit Golden Windows */}
-        <div className="relative mx-auto h-[270px] w-full max-w-[1440px] sm:h-[320px]">
+        {/* Cursor-Follow Warm Spotlight on Skyline */}
+        {cursorSvgX !== null && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 z-0 w-72 -translate-x-1/2 opacity-55 transition-opacity duration-300"
+            style={{
+              left: `${(cursorSvgX / 1280) * 100}%`,
+              background:
+                'radial-gradient(circle at 50% 65%, rgba(255, 227, 138, 0.55), transparent 72%)',
+            }}
+          />
+        )}
+
+        <div className="relative z-10 mx-auto h-[265px] w-full max-w-[1440px] sm:h-[315px]">
           <svg
             viewBox="0 0 1280 280"
             preserveAspectRatio="xMidYMax slice"
             className="h-full w-full"
             role="img"
-            aria-label="Interactive illustrated skyline with VECTORA AI billboard and glowing windows"
+            aria-label="Interactive illustrated skyline with VECTORA AI billboard, moving train, clouds, and cursor-lit windows"
           >
             {/* Subtle Ghosted Backdrop Letters */}
             <text
@@ -297,14 +316,22 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
               ABHINAV.
             </text>
 
-            {/* Drifting Clouds */}
-            <g fill="none" stroke="rgba(20,20,24,0.45)" strokeWidth="1.3">
+            {/* Drifting Animated Clouds */}
+            <g className="animate-sky-cloud-a" fill="none" stroke="rgba(20,20,24,0.42)" strokeWidth="1.3">
               <path d="M55 72 Q65 56 84 62 Q98 48 118 58 Q134 56 140 72 Z" />
-              <path d="M312 52 Q320 40 335 45 Q348 36 364 46 Q375 45 380 54 Z" />
-              <path d="M845 78 Q855 64 872 70 Q886 58 905 68 Q918 66 924 78 Z" />
+            </g>
+            <g className="animate-sky-cloud-b" fill="none" stroke="rgba(20,20,24,0.38)" strokeWidth="1.2">
+              <path d="M0 52 Q8 40 23 45 Q36 36 52 46 Q63 45 68 54 Z" />
             </g>
 
-            {/* Flying Paper Plane + Banner */}
+            {/* Gliding Birds */}
+            <g className="animate-sky-birds" fill="none" stroke="rgba(20,20,24,0.5)" strokeWidth="1.2" strokeLinecap="round">
+              <path d="M240 82 Q245 76 250 82 Q255 76 260 82" />
+              <path d="M270 72 Q274 68 278 72 Q282 68 286 72" />
+              <path d="M980 68 Q985 63 990 68 Q995 63 1000 68" />
+            </g>
+
+            {/* Flying Paper Plane + "OPEN FOR NEW BUILDS" Banner */}
             <g className="animate-plane-drift">
               <path
                 d="M715 56 L772 42 L755 64 L744 58 L735 66 Z"
@@ -317,7 +344,7 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
               <rect
                 x="808"
                 y="40"
-                width="268"
+                width="274"
                 height="26"
                 rx="4"
                 fill="#F2F4F1"
@@ -325,7 +352,7 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
                 strokeWidth="1.3"
               />
               <text
-                x="942"
+                x="945"
                 y="57"
                 textAnchor="middle"
                 fill="#1C1D20"
@@ -400,11 +427,11 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
                     Array.from({ length: b.cols }).map((__, c) => {
                       const wx = b.x + padX + c * (winW + 6);
                       const wy = b.y + padY + r * 16;
-                      if (wy + winH > 274) return null;
+                      if (wy + winH > 268) return null;
                       const dist =
                         cursorSvgX !== null ? Math.abs(wx + winW / 2 - cursorSvgX) : 9999;
                       const isAmbientLit = (bIdx + r * 3 + c) % 7 === 0;
-                      const isLit = dist < 135 || isAmbientLit;
+                      const isLit = dist < 145 || isAmbientLit;
                       return (
                         <rect
                           key={`${r}-${c}`}
@@ -424,7 +451,7 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
               );
             })}
 
-            {/* VECTORA AI Rooftop Billboard (Exact Visual Match to Reference Billboard!) */}
+            {/* VECTORA AI Rooftop Billboard */}
             <g transform="translate(390, 152)">
               <rect
                 x="0"
@@ -460,17 +487,35 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
               </text>
             </g>
 
+            {/* Animated Passing Commuter Train on Skyline Foreground */}
+            <g className="animate-sky-train">
+              <rect x="0" y="261" width="164" height="15" rx="3" fill="#1C1D20" />
+              <rect x="10" y="265" width="18" height="6" rx="1" fill="#FFE38A" />
+              <rect x="34" y="265" width="18" height="6" rx="1" fill="#FFE38A" />
+              <rect x="58" y="265" width="18" height="6" rx="1" fill="#FFE38A" />
+              <rect x="88" y="265" width="18" height="6" rx="1" fill="#FFE38A" />
+              <rect x="112" y="265" width="18" height="6" rx="1" fill="#FFE38A" />
+              <rect x="136" y="265" width="18" height="6" rx="1" fill="#FFE38A" />
+            </g>
+
             {/* Ground Baseline */}
             <line x1="0" y1="278" x2="1280" y2="278" stroke="#141418" strokeWidth="2" />
           </svg>
 
-          {/* Centered Portrait Cutout Frame inside Golden Halo */}
-          <figure className="pointer-events-none absolute bottom-0 left-1/2 z-10 -translate-x-1/2">
+          {/* Centered Portrait Medallion inside Golden Halo with Hover Greeting Tag */}
+          <figure className="group absolute bottom-0 left-1/2 z-10 -translate-x-1/2">
+            <span className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-black/15 bg-white/95 px-3 py-1 font-mono text-[10px] font-medium text-[#1C1D20] opacity-0 shadow-md transition-all duration-300 group-hover:-translate-y-1 group-hover:opacity-100">
+              Hi, I&apos;m {brandMark}
+            </span>
             <div className="h-[155px] w-[132px] overflow-hidden rounded-t-[66px] border-x-2 border-t-2 border-[#141418] bg-[#141418] shadow-lg sm:h-[188px] sm:w-[160px] sm:rounded-t-[80px]">
               <img
                 src={portraitUrl}
                 alt="Abhinav Kumar"
-                className="h-full w-full object-cover object-top grayscale contrast-110"
+                loading="lazy"
+                decoding="async"
+                width={160}
+                height={188}
+                className="h-full w-full object-cover object-top grayscale contrast-110 transition-transform duration-500 group-hover:scale-105"
               />
             </div>
           </figure>

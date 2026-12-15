@@ -3,6 +3,7 @@ import {
   Activity,
   BookOpen,
   Briefcase,
+  CalendarClock,
   Check,
   Compass,
   ExternalLink,
@@ -27,6 +28,7 @@ import {
   adminApiFetch,
   checkBackendHealth,
   clearStoredSession,
+  fetchCookieSession,
   getPublicSiteUrl,
   readStoredSession,
   saveStoredSession,
@@ -60,7 +62,7 @@ const NAV_ITEMS: Array<{ id: AdminTabId; label: string; icon: React.ComponentTyp
   { id: 'projects', label: 'Projects & Versions', icon: FolderKanban },
   { id: 'media', label: 'Media Library', icon: ImageIcon },
   { id: 'journey', label: 'About & Top 7', icon: Compass },
-  { id: 'ventures', label: 'Ventures & Now', icon: Briefcase },
+  { id: 'ventures', label: 'Services, Quotes & Now', icon: Briefcase },
   { id: 'skills', label: 'Skills, Notes & Social', icon: BookOpen },
   { id: 'sections', label: 'Sections & SEO', icon: Sliders },
   { id: 'security', label: 'Security & Logs', icon: ShieldCheck },
@@ -69,6 +71,7 @@ const NAV_ITEMS: Array<{ id: AdminTabId; label: string; icon: React.ComponentTyp
 export default function App() {
   const [isDark, setIsDark] = useState(true);
   const [session, setSession] = useState<StoredAdminSession | null>(() => readStoredSession());
+  const [authChecking, setAuthChecking] = useState(true);
   const [dashboard, setDashboard] = useState<AdminDashboardPayload | null>(null);
   const [draft, setDraft] = useState<SiteContent | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -130,11 +133,27 @@ export default function App() {
     }
   };
 
+  // Restore existing httpOnly cookie session on initial load
+  useEffect(() => {
+    let active = true;
+    fetchCookieSession()
+      .then((cookieSession) => {
+        if (!active) return;
+        if (cookieSession) setSession(cookieSession);
+      })
+      .finally(() => {
+        if (active) setAuthChecking(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   useEffect(() => {
     if (session) {
       void loadDashboard(session);
     }
-  }, [session?.token]);
+  }, [session?.username, session?.expiresAt]);
 
   // Periodic health check every 45s
   useEffect(() => {
@@ -225,6 +244,14 @@ export default function App() {
     }
     return hits.slice(0, 8);
   }, [locatorQuery, draft]);
+
+  if (authChecking) {
+    return (
+      <div className="min-h-screen editorial-aura flex items-center justify-center p-6">
+        <p className="font-mono text-xs text-[var(--ink-muted)]">Verifying secure session...</p>
+      </div>
+    );
+  }
 
   if (!session) {
     return (
@@ -566,7 +593,7 @@ export default function App() {
                     <StatCard
                       label="Media Library"
                       value={String(dashboard.media.length)}
-                      sub="Resized reusable assets"
+                      sub="Resized WebP & reusable assets"
                       onClick={() => setActiveTab('media')}
                     />
                     <StatCard
@@ -578,9 +605,46 @@ export default function App() {
                     <StatCard
                       label="Recent Sign-Ins"
                       value={String(dashboard.signInLogs.length)}
-                      sub="2FA + Lockout enabled"
+                      sub="httpOnly cookie + 2FA + lockout"
                       onClick={() => setActiveTab('security')}
                     />
+                  </div>
+
+                  {/* Next Scheduled Publish Card */}
+                  <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--accent-gold)]/35 bg-[var(--accent-gold-bg)] text-[var(--accent-gold)]">
+                        <CalendarClock className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--accent-gold)]">
+                          Next Scheduled Publish
+                        </p>
+                        {dashboard.nextScheduledPublish ? (
+                          <p className="text-sm font-medium text-[var(--ink-primary)] truncate">
+                            {dashboard.nextScheduledPublish.title}{' '}
+                            <span className="font-mono text-xs text-[var(--ink-muted)]">
+                              · {new Date(dashboard.nextScheduledPublish.scheduledPublishAt).toLocaleString()}
+                            </span>
+                          </p>
+                        ) : (
+                          <p className="text-xs text-[var(--ink-muted)]">
+                            No upcoming scheduled projects or chapters — schedule any item in Projects or Chapters.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveTab(
+                          dashboard.nextScheduledPublish?.type === 'chapter' ? 'profile' : 'projects'
+                        )
+                      }
+                      className="inline-flex items-center justify-center rounded-full border border-[var(--border-subtle)] px-3.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--ink-primary)] hover:border-[var(--accent-gold)] shrink-0"
+                    >
+                      Manage Schedule
+                    </button>
                   </div>
 
                   {/* Quick Actions & Recent Activity */}

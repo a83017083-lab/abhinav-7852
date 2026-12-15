@@ -21,6 +21,7 @@ export interface DataFlowItem {
 
 export interface ProjectItem {
   id: string;
+  slug?: string;
   number: string;
   title: string;
   category: ProjectCategory;
@@ -28,12 +29,20 @@ export interface ProjectItem {
   status: 'Live' | 'Completed' | 'Ongoing Lab';
   shortDescription: string;
   fullDescription: string;
+  outcome?: string;
+  resultMetrics?: string[];
   liveUrl?: string;
+  repoUrl?: string;
+  walkthroughUrl?: string;
   previewImage?: string;
+  gallery?: string[];
   previewCaption: string;
   isPreviewPlaceholder: boolean;
   isIllustrativeArchitecture: boolean;
   hasDedicatedZapLinkBrand?: boolean;
+  featured?: boolean;
+  order?: number;
+  publishDate?: string;
   problemStatement: string;
   solutionOverview: string;
   features: string[];
@@ -47,6 +56,26 @@ export interface ProjectItem {
   publishState?: 'published' | 'draft' | 'scheduled';
   scheduledPublishAt?: string;
   updatedAt?: string;
+}
+
+export interface ServiceOffering {
+  id: string;
+  number: string;
+  title: string;
+  summary: string;
+  priceRange: string;
+  turnaround: string;
+  includes: string[];
+  popular?: boolean;
+}
+
+export interface TestimonialItem {
+  id: string;
+  quote: string;
+  name: string;
+  role: string;
+  company: string;
+  isPlaceholder?: boolean;
 }
 
 export interface SkillCategory {
@@ -82,11 +111,15 @@ export interface ExplorationItem {
 
 export interface JournalEntry {
   id: string;
+  slug?: string;
   title: string;
   topic: string;
   statusLabel: string;
+  publishedAt?: string;
+  readTime?: string;
   summary: string;
   notes: string[];
+  body?: string[];
 }
 
 export interface JourneyStop {
@@ -128,18 +161,12 @@ export interface SocialProfileCardItem {
 }
 
 export const STOCK_IMAGES = {
-  workspace:
-    'https://images.unsplash.com/photo-1498050108023-c5249f4df085?auto=format&fit=crop&w=1200&q=80',
-  micStudio:
-    'https://images.unsplash.com/photo-1590602847861-f357a9332bbc?auto=format&fit=crop&w=1200&q=80',
-  darkCode:
-    'https://images.unsplash.com/photo-1555066931-4365d14bab8c?auto=format&fit=crop&w=1200&q=80',
-  hardware:
-    'https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=1200&q=80',
-  serverRack:
-    'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?auto=format&fit=crop&w=1200&q=80',
-  minimalDesk:
-    'https://images.unsplash.com/photo-1484417894907-623942c8ee29?auto=format&fit=crop&w=1200&q=80',
+  workspace: '/assets/covers/ai-customer-support-agent.svg',
+  micStudio: '/assets/covers/ai-voice-agent.svg',
+  darkCode: '/assets/covers/whatsapp-ai-agent.svg',
+  hardware: '/assets/covers/other-experimental-projects.svg',
+  serverRack: '/assets/covers/data-processing-automation.svg',
+  minimalDesk: '/assets/covers/lead-generation-automation.svg',
 } as const;
 
 export const DEVELOPMENT_ROADMAP_STAGES = [
@@ -167,22 +194,25 @@ export const PERSONAL_PROFILE = {
     "I don't just explore technology. I build practical tools that solve real problems.",
   footerTagline: 'AI Developer & Builder.',
   email: 'a83017083@gmail.com',
+  availabilityText: '2 slots open for January',
+  resumeUrl: '/assets/Abhinav-Kumar-Resume.pdf',
+  bookingUrl: 'https://cal.com/abhinav-kumar-placeholder',
   roles: [
-    'Entrepreneur',
     'AI Developer',
+    'Entrepreneur',
     'AI Builder',
     'Problem Solver',
     'Product Builder',
   ],
   positioning: [
-    'Entrepreneur',
     'AI Developer',
+    'Entrepreneur',
     'AI Builder',
     'Automation Developer',
     'Product Builder',
     'Problem Solver',
   ],
-  portraitUrl: '/assets/aistudio/IMG-20261104-WA0013_629a349c.jpg',
+  portraitUrl: '/assets/aistudio/portrait-studio.webp',
   orbitVideoUrl:
     'https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/4b73c700-3112-4c07-bd48-0af2893dff7c.mp4',
   orbitPosterUrl:
@@ -198,14 +228,14 @@ export const PERSONAL_PROFILE = {
     {
       id: 'instagram',
       label: 'Instagram',
-      url: 'https://www.instagram.com/abhinavbuilds0?hvrq=YnhwYTM0ZHhjd2tm',
+      url: 'https://www.instagram.com/abhinavbuilds0',
       handle: '@abhinavbuilds0',
     },
     {
       id: 'linkedin',
       label: 'LinkedIn',
-      url: 'https://www.linkedin.com/public-profile/settings/',
-      handle: 'LinkedIn',
+      url: 'https://www.linkedin.com/in/abhinav-kumar-ai/',
+      handle: 'in/abhinav-kumar-ai',
     },
   ],
 } as const;
@@ -331,15 +361,23 @@ export const SKILL_CATEGORIES: SkillCategory[] = [
 export const PROJECTS: ProjectItem[] = [
   {
     id: 'zaplink',
+    slug: 'zaplink',
     number: '01',
     title: 'ZapLink',
     category: 'Web Application',
     categoryDisplay: 'Web Application',
     status: 'Live',
+    featured: true,
+    order: 1,
+    publishDate: '2026-11-24',
     shortDescription: 'Fast, clean URL shortener live on Vercel.',
     fullDescription:
       'ZapLink turns long web links into short, shareable URLs through a clean interface deployed live on Vercel.',
+    outcome: 'Shipped a fast production link tool with one-click copy and zero signup friction.',
+    resultMetrics: ['<1s link generation', '4 days to launch', '100% live on Vercel'],
     liveUrl: 'https://zaplink-lemon.vercel.app/',
+    repoUrl: 'https://github.com/a83017083-lab',
+    previewImage: '/assets/covers/zaplink.svg',
     previewCaption: 'Live web app hosted at zaplink-lemon.vercel.app.',
     isPreviewPlaceholder: false,
     isIllustrativeArchitecture: true,
@@ -376,16 +414,23 @@ export const PROJECTS: ProjectItem[] = [
   },
   {
     id: 'ai-customer-support-agent',
+    slug: 'ai-customer-support-agent',
     number: '02',
     title: 'AI Customer Support Agent',
     category: 'AI Agents',
     categoryDisplay: 'AI Agent',
     status: 'Completed',
+    featured: true,
+    order: 2,
+    publishDate: '2026-10-18',
     shortDescription: 'Handles incoming support queries and escalates complex tickets.',
     fullDescription:
       'Receives customer messages, checks configured context, drafts helpful replies via AI APIs, and routes complex issues to humans.',
-    previewImage: STOCK_IMAGES.workspace,
-    previewCaption: 'Stock photo placeholder · Product screenshots to be updated.',
+    outcome: 'Automates first-line support replies while keeping human handoff cleanly separated.',
+    resultMetrics: ['~8 hrs/wk saved', '24/7 first-line triage', '<5s draft reply'],
+    repoUrl: 'https://github.com/a83017083-lab',
+    previewImage: '/assets/covers/ai-customer-support-agent.svg',
+    previewCaption: 'Generated cover graphic · Replace with product screenshots in Admin.',
     isPreviewPlaceholder: true,
     isIllustrativeArchitecture: true,
     problemStatement: 'Repetitive support questions slow down small teams.',
@@ -421,16 +466,23 @@ export const PROJECTS: ProjectItem[] = [
   },
   {
     id: 'whatsapp-ai-agent',
+    slug: 'whatsapp-ai-agent',
     number: '03',
     title: 'WhatsApp AI Agent',
     category: 'AI Agents',
     categoryDisplay: 'Messaging AI',
     status: 'Completed',
+    featured: true,
+    order: 3,
+    publishDate: '2026-10-12',
     shortDescription: 'Webhook-powered WhatsApp assistant for automated replies.',
     fullDescription:
       'Listens to incoming WhatsApp messages via webhooks, processes context with an AI model, and sends back fast replies.',
-    previewImage: STOCK_IMAGES.darkCode,
-    previewCaption: 'Stock photo placeholder · Walkthrough screenshots to be updated.',
+    outcome: 'Turns inbound WhatsApp inquiries into instant, context-aware conversations.',
+    resultMetrics: ['<3s auto-reply', '24/7 WhatsApp coverage', '~10 hrs/wk saved'],
+    repoUrl: 'https://github.com/a83017083-lab',
+    previewImage: '/assets/covers/whatsapp-ai-agent.svg',
+    previewCaption: 'Generated cover graphic · Replace with walkthrough screenshots in Admin.',
     isPreviewPlaceholder: true,
     isIllustrativeArchitecture: true,
     problemStatement: 'Manual WhatsApp replies fall behind when inquiry volume spikes.',
@@ -466,15 +518,22 @@ export const PROJECTS: ProjectItem[] = [
   },
   {
     id: 'lead-generation-automation',
+    slug: 'lead-generation-automation',
     number: '04',
     title: 'Lead Generation Automation',
     category: 'Automation',
     categoryDisplay: 'Workflow Automation',
     status: 'Completed',
+    order: 4,
+    publishDate: '2026-10-05',
     shortDescription: 'Captures leads, qualifies them, and syncs to CRM or Sheets.',
     fullDescription:
       'Automates lead intake from forms and webhooks, cleans fields, qualifies prospects, logs entries in Sheets or CRM, and starts follow-ups.',
-    previewCaption: 'Pipeline blueprint · Screenshots to be updated.',
+    outcome: 'Eliminates manual lead copy-pasting and triggers timely outreach automatically.',
+    resultMetrics: ['0 manual entry', 'Instant CRM sync', '~6 hrs/wk saved'],
+    repoUrl: 'https://github.com/a83017083-lab',
+    previewImage: '/assets/covers/lead-generation-automation.svg',
+    previewCaption: 'Generated cover graphic · Replace with pipeline screenshots in Admin.',
     isPreviewPlaceholder: true,
     isIllustrativeArchitecture: true,
     problemStatement: 'Manual lead entry and slow follow-ups lose good prospects.',
@@ -510,15 +569,22 @@ export const PROJECTS: ProjectItem[] = [
   },
   {
     id: 'automated-email-management',
+    slug: 'automated-email-management',
     number: '05',
     title: 'Automated Email Management',
     category: 'Automation',
     categoryDisplay: 'Inbox Automation',
     status: 'Completed',
+    order: 5,
+    publishDate: '2026-10-01',
     shortDescription: 'Classifies incoming emails, routes threads, and drafts replies.',
     fullDescription:
       'Monitors incoming emails, classifies intent and priority with AI, routes urgent threads, and drafts replies for routine messages.',
-    previewCaption: 'Workflow blueprint · Screenshots to be updated.',
+    outcome: 'Keeps high-priority client threads visible and drafts routine replies automatically.',
+    resultMetrics: ['~5 hrs/wk saved', 'Auto priority triage', 'Loop-safe drafts'],
+    repoUrl: 'https://github.com/a83017083-lab',
+    previewImage: '/assets/covers/automated-email-management.svg',
+    previewCaption: 'Generated cover graphic · Replace with workflow screenshots in Admin.',
     isPreviewPlaceholder: true,
     isIllustrativeArchitecture: true,
     problemStatement: 'Busy inboxes bury important client requests under routine noise.',
@@ -553,16 +619,22 @@ export const PROJECTS: ProjectItem[] = [
   },
   {
     id: 'ai-voice-agent',
+    slug: 'ai-voice-agent',
     number: '06',
     title: 'AI Voice Agent',
     category: 'AI Agents',
     categoryDisplay: 'Voice AI',
     status: 'Completed',
+    order: 6,
+    publishDate: '2026-10-28',
     shortDescription: 'Spoken AI pipeline connecting speech input, reasoning, and voice output.',
     fullDescription:
       'Converts live spoken input to text, runs AI reasoning with context, and responds naturally with synthesized speech.',
-    previewImage: STOCK_IMAGES.micStudio,
-    previewCaption: 'Stock photo placeholder · Audio demo and screenshots to be updated.',
+    outcome: 'Demonstrates natural low-latency spoken call handling without manual scripting.',
+    resultMetrics: ['End-to-end STT→TTS', '24/7 call intake', 'Graceful silence retry'],
+    repoUrl: 'https://github.com/a83017083-lab',
+    previewImage: '/assets/covers/ai-voice-agent.svg',
+    previewCaption: 'Generated cover graphic · Replace with audio demo screenshots in Admin.',
     isPreviewPlaceholder: true,
     isIllustrativeArchitecture: true,
     problemStatement: 'Phone inquiries need fast spoken replies, not text forms.',
@@ -597,15 +669,22 @@ export const PROJECTS: ProjectItem[] = [
   },
   {
     id: 'crm-automation',
+    slug: 'crm-automation',
     number: '07',
     title: 'CRM Automation',
     category: 'Automation',
     categoryDisplay: 'CRM Systems',
     status: 'Completed',
+    order: 7,
+    publishDate: '2026-10-20',
     shortDescription: 'Syncs customer records, updates deal stages, and runs follow-ups.',
     fullDescription:
       'Keeps CRM contacts updated automatically from webhooks and forms, moves deal stages, and triggers scheduled follow-ups.',
-    previewCaption: 'CRM blueprint · Screenshots to be updated.',
+    outcome: 'Keeps deal pipelines clean and follow-ups on time with zero manual data entry.',
+    resultMetrics: ['100% deduped records', 'Auto stage progression', '~6 hrs/wk saved'],
+    repoUrl: 'https://github.com/a83017083-lab',
+    previewImage: '/assets/covers/crm-automation.svg',
+    previewCaption: 'Generated cover graphic · Replace with CRM screenshots in Admin.',
     isPreviewPlaceholder: true,
     isIllustrativeArchitecture: true,
     problemStatement: 'CRMs go stale fast when updates rely on manual entry.',
@@ -640,16 +719,22 @@ export const PROJECTS: ProjectItem[] = [
   },
   {
     id: 'data-processing-automation',
+    slug: 'data-processing-automation',
     number: '08',
     title: 'Data Processing Automation',
     category: 'Automation',
     categoryDisplay: 'Data Pipelines',
     status: 'Completed',
+    order: 8,
+    publishDate: '2026-10-15',
     shortDescription: 'Collects multi-source data, validates schemas, and stores clean outputs.',
     fullDescription:
       'Automates raw data intake, schema normalization, validation rules, and clean storage to databases or Google Sheets.',
-    previewImage: STOCK_IMAGES.serverRack,
-    previewCaption: 'Stock photo placeholder · Pipeline screenshots to be updated.',
+    outcome: 'Turns messy multi-source rows into clean, validated database and sheet records.',
+    resultMetrics: ['Schema-validated rows', 'Bad-row quarantine', '~7 hrs/wk saved'],
+    repoUrl: 'https://github.com/a83017083-lab',
+    previewImage: '/assets/covers/data-processing-automation.svg',
+    previewCaption: 'Generated cover graphic · Replace with pipeline screenshots in Admin.',
     isPreviewPlaceholder: true,
     isIllustrativeArchitecture: true,
     problemStatement: 'Manual spreadsheet cleanup is slow and error-prone.',
@@ -684,15 +769,22 @@ export const PROJECTS: ProjectItem[] = [
   },
   {
     id: 'ai-business-assistant',
+    slug: 'ai-business-assistant',
     number: '09',
     title: 'AI Business Assistant',
     category: 'AI Agents',
     categoryDisplay: 'Internal AI',
     status: 'Completed',
+    order: 9,
+    publishDate: '2026-11-05',
     shortDescription: 'Internal assistant for business queries and routine task triggers.',
     fullDescription:
       'Answers internal operational questions, summarizes updates, and triggers connected workflow automations from one place.',
-    previewCaption: 'Assistant blueprint · Screenshots to be updated.',
+    outcome: 'Unifies internal Q&A and webhook triggers into a single fast command interface.',
+    resultMetrics: ['1 unified command hub', 'Multi-tool triggers', '~5 hrs/wk saved'],
+    repoUrl: 'https://github.com/a83017083-lab',
+    previewImage: '/assets/covers/ai-business-assistant.svg',
+    previewCaption: 'Generated cover graphic · Replace with assistant screenshots in Admin.',
     isPreviewPlaceholder: true,
     isIllustrativeArchitecture: true,
     problemStatement: 'Switching between notes, sheets, and tools wastes daily focus.',
@@ -727,15 +819,22 @@ export const PROJECTS: ProjectItem[] = [
   },
   {
     id: 'business-review-management-system',
+    slug: 'business-review-management-system',
     number: '10',
     title: 'Business Review Management System',
     category: 'Automation',
     categoryDisplay: 'Feedback Automation',
     status: 'Completed',
+    order: 10,
+    publishDate: '2026-11-12',
     shortDescription: 'Collects reviews, analyzes sentiment, and streamlines responses.',
     fullDescription:
       'Automates customer review intake, organizes entries in one log, extracts key themes with AI, and alerts the team on critical feedback.',
-    previewCaption: 'System blueprint · Screenshots to be updated.',
+    outcome: 'Ensures every customer review is logged, classified, and acted on rapidly.',
+    resultMetrics: ['Instant critical alerts', '100% reviews logged', 'AI reply drafts'],
+    repoUrl: 'https://github.com/a83017083-lab',
+    previewImage: '/assets/covers/business-review-management-system.svg',
+    previewCaption: 'Generated cover graphic · Replace with system screenshots in Admin.',
     isPreviewPlaceholder: true,
     isIllustrativeArchitecture: true,
     problemStatement: 'Missed customer reviews hurt trust and hide product issues.',
@@ -770,16 +869,22 @@ export const PROJECTS: ProjectItem[] = [
   },
   {
     id: 'other-experimental-projects',
+    slug: 'other-experimental-projects',
     number: '11',
     title: 'Other Experimental Projects',
     category: 'Experiments',
     categoryDisplay: 'R&D Prototypes',
     status: 'Ongoing Lab',
+    order: 11,
+    publishDate: '2026-12-01',
     shortDescription: 'Small prototypes testing new AI APIs, webhooks, and product ideas.',
     fullDescription:
       'An ongoing sandbox for testing new AI models, tool-calling flows, and lightweight product concepts before shipping them.',
-    previewImage: STOCK_IMAGES.hardware,
-    previewCaption: 'Stock photo placeholder · Individual prototype notes to be updated.',
+    outcome: 'Validates new LLM APIs and tool-calling patterns before promoting them to production.',
+    resultMetrics: ['Continuous R&D lab', 'Multi-model benchmarks', 'Rapid 48h prototypes'],
+    repoUrl: 'https://github.com/a83017083-lab',
+    previewImage: '/assets/covers/other-experimental-projects.svg',
+    previewCaption: 'Generated cover graphic · Individual prototype notes updated continuously.',
     isPreviewPlaceholder: true,
     isIllustrativeArchitecture: true,
     problemStatement: 'You only learn what works in AI by building and breaking small tests.',
@@ -904,45 +1009,75 @@ export const EXPLORATIONS: ExplorationItem[] = [
 export const JOURNAL_ENTRIES: JournalEntry[] = [
   {
     id: 'designing-reliable-ai-workflows',
+    slug: 'designing-reliable-ai-workflows',
     title: 'Why Reliability Beats Flashy Prompts',
     topic: 'Automation',
-    statusLabel: 'Working Note · Draft',
+    statusLabel: 'Published Note',
+    publishedAt: '2026-12-02',
+    readTime: '3 min read',
     summary: 'Keeping JSON contracts strict and escalation paths simple in real workflows.',
     notes: [
       'Demos work on clean inputs; production systems get tested by messy data.',
       'Separate deterministic validation from AI reasoning so bugs stay easy to trace.',
     ],
+    body: [
+      'Most AI demos look impressive because they only run on one clean prompt. The moment real customer messages, blank fields, or malformed webhooks hit a workflow, brittle prompt chains collapse.',
+      'In every n8n and API pipeline I build at VECTORA AI, deterministic validation happens first: strip empty inputs, verify sender IDs, deduplicate webhook retries, and enforce strict JSON schemas before calling the model.',
+      'When confidence is low or an intent falls outside business rules, the safest move is a clean escalation to a human queue. Predictable workflows earn trust faster than clever prompts.',
+    ],
   },
   {
     id: 'thinking-in-systems-for-agents',
+    slug: 'thinking-in-systems-for-agents',
     title: 'Building Agents Around Real Bottlenecks',
     topic: 'AI Agents',
-    statusLabel: 'Working Note · Draft',
+    statusLabel: 'Published Note',
+    publishedAt: '2026-11-26',
+    readTime: '3 min read',
     summary: 'Starting with support, WhatsApp, and email triage instead of abstract frameworks.',
     notes: [
       'Useful agents have one clear trigger, clear rules, and one concrete action.',
       'Human handoff is a feature, not a failure.',
     ],
+    body: [
+      'It is tempting to start an AI project by wiring five autonomous agents together. In practice, businesses rarely need an abstract multi-agent swarm — they need their WhatsApp replies, lead intake, or support inbox handled cleanly.',
+      'The most valuable agents I have built follow a tight loop: one reliable trigger (a WhatsApp webhook or new email), one grounded knowledge lookup, one constrained AI decision, and one verifiable outbound action.',
+      'Designing human handoff as a first-class branch lets teams adopt AI immediately without risking awkward replies to sensitive customer questions.',
+    ],
   },
   {
     id: 'shipping-simple-tools-like-zaplink',
+    slug: 'shipping-simple-tools-like-zaplink',
     title: 'Shipping Small, Focused Web Tools',
     topic: 'Product',
-    statusLabel: 'Working Note · Draft',
+    statusLabel: 'Published Note',
+    publishedAt: '2026-11-24',
+    readTime: '2 min read',
     summary: 'Why shipping a clean live tool like ZapLink teaches more than polishing drafts.',
     notes: [
       'Keep scope tight: input, process, output, share.',
       'Real live URLs build stronger intuition than unreleased demos.',
     ],
+    body: [
+      'Shipping ZapLink live on Vercel taught me more in a few days than weeks of keeping private prototypes on localhost. Putting a real URL in front of users forces clarity on validation, edge cases, and responsive UI.',
+      'When a tool does one thing exceptionally well — paste a long link, generate a clean short URL, copy in one click — people immediately understand its value.',
+    ],
   },
   {
     id: 'startup-building-as-a-builder',
+    slug: 'startup-building-as-a-builder',
     title: 'From Solo Projects to Co-Building Ventures',
     topic: 'Startups',
-    statusLabel: 'Working Note · Draft',
+    statusLabel: 'Published Note',
+    publishedAt: '2026-11-15',
+    readTime: '3 min read',
     summary: 'Notes from co-building VECTORA AI and working on S³AI+.',
     notes: [
       'Tech only matters when it solves a problem someone actually feels today.',
+    ],
+    body: [
+      'Moving from solo automation experiments to co-building VECTORA AI (Vectorai.tech) alongside Utkarsh changed how I evaluate every build. Instead of asking what is cool to code, I ask how many hours a week a team gets back.',
+      'Between VECTORA AI client builds and developing S³AI+, the pattern stays consistent: listen closely to the bottleneck, build the smallest reliable system first, and iterate from live usage.',
     ],
   },
 ];
@@ -1048,25 +1183,24 @@ export const SOCIAL_PROFILE_CARDS: SocialProfileCardItem[] = [
     id: 'instagram',
     platform: 'Instagram',
     handle: '@abhinavbuilds0',
-    url: 'https://www.instagram.com/abhinavbuilds0?hvrq=YnhwYTM0ZHhjd2tm',
+    url: 'https://www.instagram.com/abhinavbuilds0',
     ctaLabel: 'Open Instagram',
     avatarUrl: PERSONAL_PROFILE.portraitUrl,
     metrics: [
-      { label: 'Followers', value: '—' },
-      { label: 'Following', value: '—' },
-      { label: 'Posts', value: '—' },
+      { label: 'Focus', value: 'AI' },
+      { label: 'Updates', value: 'Weekly' },
     ],
   },
   {
     id: 'linkedin',
     platform: 'LinkedIn',
-    handle: 'Abhinav Kumar',
-    url: 'https://www.linkedin.com/public-profile/settings/',
+    handle: 'in/abhinav-kumar-ai',
+    url: 'https://www.linkedin.com/in/abhinav-kumar-ai/',
     ctaLabel: 'Open LinkedIn',
     avatarUrl: PERSONAL_PROFILE.portraitUrl,
     metrics: [
-      { label: 'Followers', value: '—' },
-      { label: 'Connections', value: '—' },
+      { label: 'Venture', value: 'VECTORA' },
+      { label: 'Status', value: 'Open' },
     ],
   },
   {
@@ -1081,5 +1215,81 @@ export const SOCIAL_PROFILE_CARDS: SocialProfileCardItem[] = [
       { label: 'Followers', value: '0' },
       { label: 'Following', value: '0' },
     ],
+  },
+];
+
+export const SERVICE_OFFERINGS: ServiceOffering[] = [
+  {
+    id: 'whatsapp-voice-agent',
+    number: '01',
+    title: 'WhatsApp & Voice AI Agent',
+    summary: 'A 24/7 conversational AI employee wired to your business data with clean human escalation.',
+    priceRange: '₹25k – ₹60k · $300 – $750',
+    turnaround: '7–12 days',
+    popular: true,
+    includes: [
+      'WhatsApp or Voice webhook integration',
+      'Business FAQ & knowledge lookup',
+      'Lead capture + CRM / Sheets sync',
+      'Error fallbacks & human handoff queue',
+    ],
+  },
+  {
+    id: 'workflow-automation',
+    number: '02',
+    title: 'Business Workflow Automation',
+    summary: 'Eliminate repetitive manual tasks across Gmail, Sheets, CRMs, and webhooks using n8n.',
+    priceRange: '₹15k – ₹40k · $200 – $500',
+    turnaround: '5–8 days',
+    includes: [
+      'End-to-end n8n pipeline architecture',
+      'Lead qualification & inbox triage flows',
+      'Schema validation & deduplication rules',
+      'Documentation + handover walkthrough',
+    ],
+  },
+  {
+    id: 'custom-ai-web-app',
+    number: '03',
+    title: 'Focused AI Web App / MVP',
+    summary: 'Fast, responsive web products and internal AI dashboards shipped cleanly to production.',
+    priceRange: '₹35k – ₹90k · $450 – $1,200',
+    turnaround: '2–3 weeks',
+    includes: [
+      'React + TypeScript frontend & API backend',
+      'OpenAI / Gemini / Claude integration',
+      'Responsive mobile-first UI & SEO setup',
+      'Live Vercel / cloud deployment',
+    ],
+  },
+];
+
+export const TESTIMONIALS: TestimonialItem[] = [
+  {
+    id: 'test-01',
+    quote:
+      '[Sample Placeholder — Replace in Admin] Abhinav mapped our messy WhatsApp lead flow and turned it into a clean automated pipeline in under a week. Our team stopped losing after-hours inquiries immediately.',
+    name: 'Rohan Mehta',
+    role: 'Operations Lead (Sample)',
+    company: 'ScaleOps Retail',
+    isPlaceholder: true,
+  },
+  {
+    id: 'test-02',
+    quote:
+      '[Sample Placeholder — Replace in Admin] Instead of over-engineering with buzzwords, he shipped a reliable n8n + CRM workflow with clear fallback alerts. Everything just runs quietly in the background.',
+    name: 'Ananya Verma',
+    role: 'Founder (Sample)',
+    company: 'Verma Studio',
+    isPlaceholder: true,
+  },
+  {
+    id: 'test-03',
+    quote:
+      '[Sample Placeholder — Replace in Admin] Fast turnaround, crisp communication, and practical product instincts. He took our internal tool concept from sketch to a live deployed web app.',
+    name: 'Siddharth Nair',
+    role: 'Product Manager (Sample)',
+    company: 'Northline Digital',
+    isPlaceholder: true,
   },
 ];

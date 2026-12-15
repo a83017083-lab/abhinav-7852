@@ -10,6 +10,7 @@ import {
   generateTotpSecret,
   hashPassword,
   hashRecoveryCode,
+  parseCookieHeader,
   signToken,
   timingSafeStringEqual,
   validatePasswordStrength,
@@ -19,7 +20,7 @@ import {
   verifyToken,
   verifyTotpCode,
 } from './adminAuth';
-import { normalizePublishState } from './cmsHelpers';
+import { getNextScheduledItem, normalizePublishState } from './cmsHelpers';
 import { CmsStore, type StoredAdminAuth } from './cmsStore';
 import type { AdminInquiryStatus, SiteContent } from '../data/siteContent';
 
@@ -64,12 +65,51 @@ function getUserAgent(req: Request): string {
   return typeof ua === 'string' ? ua.slice(0, 140) : 'unknown';
 }
 
+const SESSION_COOKIE_NAME = 'admin_session';
+
 function extractBearerToken(req: Request): string | null {
   const header = req.headers.authorization;
   if (!header || typeof header !== 'string') return null;
   if (!header.startsWith('Bearer ')) return null;
   const token = header.slice(7).trim();
   return token.length > 0 ? token : null;
+}
+
+function isSecureRequest(req: Request): boolean {
+  if (req.secure) return true;
+  const proto = req.headers['x-forwarded-proto'];
+  if (typeof proto === 'string' && proto.split(',')[0].trim() === 'https') return true;
+  return process.env.NODE_ENV === 'production';
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const secure = isSecureRequest(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'HttpOnly',
+    'Path=/',
+    `Max-Age=${SESSION_TTL_SECONDS}`,
+    secure ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (secure) {
+    parts.push('Secure', 'Partitioned');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const secure = isSecureRequest(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'HttpOnly',
+    'Path=/',
+    'Max-Age=0',
+    secure ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (secure) {
+    parts.push('Secure', 'Partitioned');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
 }
 
 export function createAdminAndCmsRouter(): Router {
@@ -139,13 +179,30 @@ export function createAdminAndCmsRouter(): Router {
   });
 
   const requireAdminAuth = (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
-    const token = extractBearerToken(req);
+    const bearerToken = extractBearerToken(req);
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const cookieToken = cookies[SESSION_COOKIE_NAME] || null;
+    const token = bearerToken || cookieToken;
+    const usedCookie = !bearerToken && Boolean(cookieToken);
+
     if (!token) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
     }
+
+    // CSRF protection for cookie-authenticated state-changing requests
+    const isMutating = !['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase());
+    if (usedCookie && isMutating) {
+      const requestedWith = req.headers['x-requested-with'];
+      if (requestedWith !== 'XMLHttpRequest') {
+        res.status(403).json({ error: 'Missing required CSRF protection header.' });
+        return;
+      }
+    }
+
     const payload = verifyToken(token, sessionSecret, 'admin_session');
     if (!payload || revokedJtis.has(payload.jti)) {
+      if (usedCookie) clearSessionCookie(req, res);
       res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
       return;
     }
@@ -246,6 +303,15 @@ export function createAdminAndCmsRouter(): Router {
       setupRequired: !active,
       authMode: active?.source ?? 'vault',
       twoFactorRequired: true,
+    });
+  });
+
+  router.get('/api/admin/auth/me', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      authenticated: true,
+      username: req.adminUser?.username ?? '',
+      expiresAt: (req.adminUser?.exp ?? 0) * 1000,
     });
   });
 
@@ -372,6 +438,7 @@ export function createAdminAndCmsRouter(): Router {
       SESSION_TTL_SECONDS
     );
 
+    setSessionCookie(req, res, token);
     res.status(201).json({
       token,
       username: record.username,
@@ -560,6 +627,7 @@ export function createAdminAndCmsRouter(): Router {
     });
     store.logAudit(active.username, 'LOGIN_SUCCESS', 'Auth', `Verified via ${usedMethod}`);
 
+    setSessionCookie(req, res, token);
     res.json({
       token,
       username: active.username,
@@ -573,6 +641,7 @@ export function createAdminAndCmsRouter(): Router {
       revokedJtis.add(req.adminUser.jti);
       store.logAudit(req.adminUser.username, 'LOGOUT', 'Auth', 'Admin signed out and revoked session token.');
     }
+    clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 
@@ -600,19 +669,22 @@ export function createAdminAndCmsRouter(): Router {
       publishedProjects,
       draftProjects,
       scheduledProjects,
+      nextScheduledPublish: getNextScheduledItem(content),
       mediaCount: store.listMedia().length,
     });
   });
 
   router.get('/api/admin/dashboard', requireAdminAuth, (req: AuthenticatedRequest, res) => {
     const active = getActiveAuth();
+    const content = store.getContent();
     res.setHeader('Cache-Control', 'no-store');
     res.json({
-      content: store.getContent(),
+      content,
       inquiries: store.getInquiries(),
       auditLogs: store.getAuditLogs(),
       signInLogs: store.getSignInLogs(),
       media: store.listMedia(),
+      nextScheduledPublish: getNextScheduledItem(content),
       security: {
         username: req.adminUser?.username ?? active?.username ?? '',
         authMode: active?.source ?? 'vault',
@@ -739,6 +811,7 @@ export function createAdminAndCmsRouter(): Router {
       filename?: string;
       alt?: string;
       maxWidth?: number | null;
+      convertToWebp?: boolean;
     };
 
     const result = store.addMediaFromBase64({
@@ -746,6 +819,7 @@ export function createAdminAndCmsRouter(): Router {
       originalName: body.filename,
       alt: body.alt,
       maxWidth: body.maxWidth ?? null,
+      convertToWebp: body.convertToWebp !== false,
     });
 
     if (!result.ok) {

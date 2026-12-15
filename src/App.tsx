@@ -8,6 +8,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   Bot,
+  Calendar,
   Check,
   ExternalLink,
   Globe,
@@ -23,6 +24,7 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  PERSONAL_PROFILE,
   STOCK_IMAGES,
   type ProjectItem,
 } from './data/portfolio';
@@ -51,49 +53,76 @@ import { InteractiveSkylineFooter } from './components/InteractiveSkylineFooter'
 import { TrainWindowJourney } from './components/TrainWindowJourney';
 import { SocialProfileCards } from './components/SocialProfileCards';
 import { SystemsAndNotesSection } from './components/SystemsAndNotesSection';
+import { WorkWithMeSection } from './components/WorkWithMeSection';
+import { TestimonialsSection } from './components/TestimonialsSection';
+import { NotesPage } from './components/NotesPage';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { OperationType, auth, db, handleFirestoreError } from './firebase';
 import { CloudInquiryPanel } from './components/CloudInquiryPanel';
 import {
   AmbientCursorGlow,
+  CountUpStat,
   DoubleEditorialMarquee,
   EASE_SMOOTH,
+  EyebrowReveal,
   MagneticWrap,
   Reveal,
   RevealLine,
-  RotatingRoleTicker,
+  ScrollParallax,
+  SlotRollText,
   SpotlightCard,
+  Tilt3D,
 } from './components/MotionPrimitives';
 
-type PageRoute = 'home' | 'about' | 'work' | 'now' | 'contact';
+type PageRoute = 'home' | 'about' | 'work' | 'now' | 'notes' | 'contact';
 
 const ROUTE_PATHS: Record<PageRoute, string> = {
   home: '/',
   about: '/about',
   work: '/work',
   now: '/now',
+  notes: '/notes',
   contact: '/contact',
 };
 
-function parseRouteFromLocation(): PageRoute {
-  if (typeof window === 'undefined') return 'home';
-  const rawPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
-  if (rawPath === '/about') return 'about';
-  if (rawPath === '/work') return 'work';
-  if (rawPath === '/now') return 'now';
-  if (rawPath === '/contact') return 'contact';
+function parseLocationState(): { page: PageRoute; noteSlug: string | null } {
+  if (typeof window === 'undefined') return { page: 'home', noteSlug: null };
+  const rawPath = window.location.pathname.replace(/\/+$/, '');
+  const lower = rawPath.toLowerCase();
+  if (lower === '/about') return { page: 'about', noteSlug: null };
+  if (lower === '/work') return { page: 'work', noteSlug: null };
+  if (lower === '/now') return { page: 'now', noteSlug: null };
+  if (lower === '/contact') return { page: 'contact', noteSlug: null };
+  if (lower === '/notes') return { page: 'notes', noteSlug: null };
+  if (lower.startsWith('/notes/')) {
+    const slug = decodeURIComponent(rawPath.slice('/notes/'.length)).trim();
+    return { page: 'notes', noteSlug: slug || null };
+  }
 
   const rawHash = window.location.hash.replace(/^#/, '').toLowerCase();
   if (
     rawHash === 'about' ||
     rawHash === 'work' ||
     rawHash === 'now' ||
+    rawHash === 'notes' ||
     rawHash === 'contact'
   ) {
-    return rawHash;
+    return { page: rawHash, noteSlug: null };
   }
-  return 'home';
+  return { page: 'home', noteSlug: null };
+}
+
+function resolveInitialTheme(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const saved = window.localStorage.getItem('portfolio_theme');
+    if (saved === 'light') return false;
+    if (saved === 'dark') return true;
+  } catch {
+    // Ignore storage errors
+  }
+  return window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)').matches : true;
 }
 
 const CAPABILITY_ICON_MAP = {
@@ -133,14 +162,25 @@ function shouldSkipIntro(): boolean {
   if (typeof window === 'undefined') return false;
   const params = new URLSearchParams(window.location.search);
   if (params.get('autostart') === '1') return true;
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return true;
+  const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
+  if (pathname !== '/' && pathname !== '/home') return true;
+  try {
+    if (window.sessionStorage.getItem('portfolio_intro_seen') === '1') return true;
+    window.sessionStorage.setItem('portfolio_intro_seen', '1');
+  } catch {
+    // Ignore storage errors
+  }
+  return false;
 }
 
 export default function App() {
+  const initialLoc = useMemo(() => parseLocationState(), []);
   const [siteContent, setSiteContent] = useState<SiteContent>(() => readCachedPublishedContent());
   const [isLoading, setIsLoading] = useState<boolean>(() => !shouldSkipIntro());
-  const [isDark, setIsDark] = useState<boolean>(true);
-  const [currentPage, setCurrentPage] = useState<PageRoute>(() => parseRouteFromLocation());
+  const [isDark, setIsDark] = useState<boolean>(() => resolveInitialTheme());
+  const [currentPage, setCurrentPage] = useState<PageRoute>(initialLoc.page);
+  const [activeNoteSlug, setActiveNoteSlug] = useState<string | null>(initialLoc.noteSlug);
   const [activeSkillFilter, setActiveSkillFilter] = useState<string | null>(null);
   const [activeProject, setActiveProject] = useState<ProjectItem | null>(null);
   const [showLiveZapLinkEmbed, setShowLiveZapLinkEmbed] = useState(false);
@@ -199,7 +239,7 @@ export default function App() {
     [siteContent.skillCategories]
   );
 
-  // Sync Dark/Light mode on <html>
+  // Sync Dark/Light mode on <html>, persist user choice, and update theme-color meta
   useEffect(() => {
     const root = document.documentElement;
     if (isDark) {
@@ -207,28 +247,100 @@ export default function App() {
     } else {
       root.classList.remove('dark');
     }
+    try {
+      window.localStorage.setItem('portfolio_theme', isDark ? 'dark' : 'light');
+    } catch {
+      // Ignore storage errors
+    }
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute('content', isDark ? '#0B0B0D' : '#F4F1EA');
+    }
   }, [isDark]);
 
-  // Sync browser page title & meta description with active route & live SEO config
+  // Sync unique browser title, meta description, OG/Twitter tags, and canonical URL per route
   useEffect(() => {
-    const titles: Record<PageRoute, string> = {
-      home: siteContent.seo.homeTitle,
-      about: siteContent.seo.aboutTitle,
-      work: siteContent.seo.workTitle,
-      now: siteContent.seo.nowTitle,
-      contact: siteContent.seo.contactTitle,
+    const activeNote =
+      currentPage === 'notes' && activeNoteSlug
+        ? siteContent.journalEntries.find((n) => (n.slug || n.id) === activeNoteSlug)
+        : null;
+
+    const routeTitles: Record<PageRoute, string> = {
+      home: siteContent.seo.homeTitle || 'Abhinav Kumar — Entrepreneur, AI Developer & Builder',
+      about: siteContent.seo.aboutTitle || 'About · Abhinav Kumar — Entrepreneur & AI Builder',
+      work: siteContent.seo.workTitle || 'Work · Abhinav Kumar — AI Agents, Automations & ZapLink',
+      now: siteContent.seo.nowTitle || 'Now · Abhinav Kumar — Building VECTORA AI & S³AI+',
+      notes: siteContent.seo.notesTitle || 'Notes · Abhinav Kumar — AI Systems & Automation Writing',
+      contact: siteContent.seo.contactTitle || 'Contact · Abhinav Kumar — Start an AI or Automation Build',
     };
-    document.title = titles[currentPage];
-    const metaDesc = document.querySelector('meta[name="description"]');
-    if (metaDesc && siteContent.seo.metaDescription) {
-      metaDesc.setAttribute('content', siteContent.seo.metaDescription);
+
+    const routeDescriptions: Record<PageRoute, string> = {
+      home:
+        siteContent.seo.homeDescription ||
+        siteContent.seo.metaDescription ||
+        'Abhinav Kumar builds AI agents, n8n workflow automations, voice systems, and live web tools like ZapLink.',
+      about:
+        siteContent.seo.aboutDescription ||
+        'Learn about Abhinav Kumar — journey from NCC and BCC to Python full-stack AI development and VECTORA AI.',
+      work:
+        siteContent.seo.workDescription ||
+        'Explore 11 shipped AI agents, business automation pipelines, interactive system blueprints, and ZapLink live on Vercel.',
+      now:
+        siteContent.seo.nowDescription ||
+        'What Abhinav Kumar is building right now: VECTORA AI (Vectorai.tech), S³AI+, services, and practical AI builds.',
+      notes:
+        siteContent.seo.notesDescription ||
+        'Short technical notes by Abhinav Kumar on building reliable AI workflows, agents, n8n pipelines, and focused web apps.',
+      contact:
+        siteContent.seo.contactDescription ||
+        'Work with Abhinav Kumar on WhatsApp AI agents, business workflow automation, or custom AI web apps.',
+    };
+
+    const nextTitle = activeNote ? `${activeNote.title} · Notes · Abhinav Kumar` : routeTitles[currentPage];
+    const nextDesc = activeNote ? activeNote.summary : routeDescriptions[currentPage];
+    const nextOgImage = resolveMediaUrl(siteContent.seo.ogImage || '/assets/og/og-portfolio.png');
+    const canonicalPath =
+      currentPage === 'notes' && activeNoteSlug
+        ? `/notes/${encodeURIComponent(activeNoteSlug)}`
+        : ROUTE_PATHS[currentPage];
+    const canonicalUrl = `${window.location.origin}${canonicalPath}`;
+
+    document.title = nextTitle;
+
+    const upsertMeta = (selector: string, attrName: 'name' | 'property', attrVal: string, content: string) => {
+      let el = document.querySelector(selector);
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attrName, attrVal);
+        document.head.appendChild(el);
+      }
+      el.setAttribute('content', content);
+    };
+
+    upsertMeta('meta[name="description"]', 'name', 'description', nextDesc);
+    upsertMeta('meta[property="og:title"]', 'property', 'og:title', nextTitle);
+    upsertMeta('meta[property="og:description"]', 'property', 'og:description', nextDesc);
+    upsertMeta('meta[property="og:url"]', 'property', 'og:url', canonicalUrl);
+    upsertMeta('meta[property="og:image"]', 'property', 'og:image', nextOgImage);
+    upsertMeta('meta[name="twitter:title"]', 'name', 'twitter:title', nextTitle);
+    upsertMeta('meta[name="twitter:description"]', 'name', 'twitter:description', nextDesc);
+    upsertMeta('meta[name="twitter:image"]', 'name', 'twitter:image', nextOgImage);
+
+    let canonicalEl = document.querySelector('link[rel="canonical"]');
+    if (!canonicalEl) {
+      canonicalEl = document.createElement('link');
+      canonicalEl.setAttribute('rel', 'canonical');
+      document.head.appendChild(canonicalEl);
     }
-  }, [currentPage, siteContent.seo]);
+    canonicalEl.setAttribute('href', canonicalUrl);
+  }, [currentPage, activeNoteSlug, siteContent.seo, siteContent.journalEntries]);
 
   // Listen to browser Back / Forward navigation
   useEffect(() => {
     const handlePopState = () => {
-      setCurrentPage(parseRouteFromLocation());
+      const loc = parseLocationState();
+      setCurrentPage(loc.page);
+      setActiveNoteSlug(loc.noteSlug);
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
@@ -260,6 +372,7 @@ export default function App() {
       target === 'about' ||
       target === 'work' ||
       target === 'now' ||
+      target === 'notes' ||
       target === 'contact'
         ? target
         : 'home';
@@ -270,19 +383,42 @@ export default function App() {
         ? 'home'
         : requested;
 
+    setActiveNoteSlug(null);
     setCurrentPage((prev) => {
-      if (prev === nextRoute) {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-        return prev;
-      }
       const nextUrl = ROUTE_PATHS[nextRoute];
       const currentSearch = window.location.search;
       if (window.location.pathname !== nextUrl) {
         window.history.pushState({ page: nextRoute }, '', `${nextUrl}${currentSearch}`);
       }
+      if (prev === nextRoute) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return prev;
+      }
       return nextRoute;
     });
   }, [isChapterPublished]);
+
+  const navigateToNote = useCallback((slug: string) => {
+    const clean = slug.trim();
+    const nextUrl = `/notes/${encodeURIComponent(clean)}`;
+    const currentSearch = window.location.search;
+    if (window.location.pathname !== nextUrl) {
+      window.history.pushState({ page: 'notes', noteSlug: clean }, '', `${nextUrl}${currentSearch}`);
+    }
+    setActiveNoteSlug(clean);
+    setCurrentPage('notes');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleStartBuildFromService = useCallback(
+    (serviceTitle?: string) => {
+      if (serviceTitle) {
+        setFormValues((prev) => ({ ...prev, subject: serviceTitle }));
+      }
+      navigateToPage('contact');
+    },
+    [navigateToPage]
+  );
 
   const sliderProjects = useMemo(() => {
     const filtered = filterProjects(siteContent.projects, 'All', activeSkillFilter);
@@ -479,6 +615,8 @@ export default function App() {
           onNavigate={navigateToPage}
           isDark={isDark}
           onToggleTheme={() => setIsDark((prev) => !prev)}
+          portraitUrl={siteContent.profile.portraitUrl}
+          name={siteContent.profile.name}
         />
 
         <main id="main" className="editorial-aura min-h-[75vh]">
@@ -490,8 +628,9 @@ export default function App() {
           >
             {/* =================================================================
                 PAGE 00 — HOME (/)
-                Split Portrait Hero + 4 Snapshot Cards + Double Marquee +
-                "Three chapters. One idea." Navigation Showcase
+                Split Portrait Hero (Mobile-First Headline -> Portrait -> Stats) +
+                3D Tilt & Vertical Scroll Motion + Double Marquee + Three Chapters +
+                Work With Me + Testimonials + Social Profile Cards
             ================================================================== */}
             {currentPage === 'home' && (
               <motion.div
@@ -504,70 +643,12 @@ export default function App() {
                 <section
                   ref={heroSectionRef}
                   id="home"
-                  className="relative mx-auto max-w-[1160px] px-5 pt-28 pb-10 sm:px-8 sm:pt-36 sm:pb-16"
+                  className="relative mx-auto max-w-[1160px] px-5 pt-24 pb-10 sm:px-8 sm:pt-32 sm:pb-16"
                 >
-                  <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-14">
-                    {/* Left: Editorial Portrait Card + Levitating Micro-Chips */}
-                    <Reveal className="relative mx-auto w-full max-w-[430px] lg:col-span-5" y={28} duration={0.85}>
-                      <figure className="relative">
-                        <div className="relative overflow-hidden rounded-[28px] border border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl">
-                          <img
-                            src={portraitSrc}
-                            alt={`Portrait of ${siteContent.profile.name}`}
-                            className="aspect-[4/4.35] w-full object-cover object-top transition-transform duration-700 ease-out hover:scale-[1.03]"
-                          />
-                          <div
-                            aria-hidden="true"
-                            className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/65 via-black/20 to-transparent"
-                          />
-                        </div>
-
-                        {/* Floating Chip 1 — Top Left */}
-                        <div className="animate-float-a absolute -top-3.5 left-5 hidden items-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--glass-solid)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink)] shadow-lg backdrop-blur-md sm:inline-flex">
-                          <Globe className="h-3.5 w-3.5 text-[var(--accent)]" />
-                          <span>Web Apps</span>
-                        </div>
-
-                        {/* Floating Chip 2 — Top Right */}
-                        <div className="animate-float-b absolute -right-3 top-10 hidden items-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--glass-solid)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink)] shadow-lg backdrop-blur-md sm:inline-flex">
-                          <Bot className="h-3.5 w-3.5 text-[var(--accent)]" />
-                          <span>AI Agents</span>
-                        </div>
-
-                        {/* Floating Chip 3 — Mid Left */}
-                        <div className="animate-float-c absolute -left-4 top-1/2 hidden items-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--glass-solid)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink)] shadow-lg backdrop-blur-md sm:inline-flex">
-                          <Workflow className="h-3.5 w-3.5 text-[var(--accent)]" />
-                          <span>Automations</span>
-                        </div>
-
-                        {/* Bottom Status Bar Overlay (No Location!) */}
-                        <figcaption className="absolute -bottom-3.5 right-4 left-4 flex items-center justify-between gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--glass-solid)] px-4 py-2 text-xs text-[var(--ink)] shadow-xl backdrop-blur-md sm:left-auto">
-                          <span className="inline-flex items-center gap-2">
-                            <span className="h-2 w-2 rounded-full bg-[var(--sun)]" aria-hidden="true" />
-                            <span className="font-medium">
-                              <span className="text-[var(--accent)]">
-                                {siteContent.profile.statusBadgePrefix}
-                              </span>{' '}
-                              {siteContent.profile.statusBadgeText}
-                            </span>
-                          </span>
-                          <span className="font-mono text-[10px] tracking-wider text-[var(--muted)] uppercase">
-                            {siteContent.profile.statusBadgeTag}
-                          </span>
-                        </figcaption>
-                      </figure>
-                    </Reveal>
-
-                    {/* Right: Oversized Instrument Serif Hero Copy */}
-                    <div className="lg:col-span-7">
-                      <Reveal y={16} duration={0.6}>
-                        <div className="inline-flex items-center gap-2.5 rounded-full border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-1.5">
-                          <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
-                          <RotatingRoleTicker roles={siteContent.profile.heroRoles} />
-                        </div>
-                      </Reveal>
-
-                      <h1 className="font-serif-editorial mt-6 text-[44px] leading-[1.02] text-[var(--ink)] sm:text-[62px] lg:text-[72px]">
+                  <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-14">
+                    {/* Mobile First (order-1), Desktop Right (lg:order-2): Oversized Instrument Serif Hero Copy */}
+                    <ScrollParallax offset={18} className="order-1 lg:order-2 lg:col-span-7">
+                      <h1 className="font-serif-editorial text-[42px] leading-[1.03] text-[var(--ink)] sm:text-[62px] lg:text-[72px]">
                         <RevealLine delay={0.08}>{siteContent.profile.heroTitle}</RevealLine>
                         <RevealLine delay={0.18}>
                           <em className="italic text-[var(--accent)]">
@@ -577,13 +658,13 @@ export default function App() {
                       </h1>
 
                       <Reveal delay={0.26} y={18}>
-                        <p className="mt-6 max-w-[540px] text-base leading-relaxed text-[var(--muted)] sm:text-lg">
+                        <p className="mt-5 max-w-[540px] text-base leading-relaxed text-[var(--muted)] sm:text-lg">
                           {siteContent.profile.heroIntro}
                         </p>
                       </Reveal>
 
                       <Reveal delay={0.34} y={16}>
-                        <div className="mt-8 flex flex-wrap items-center gap-3.5">
+                        <div className="mt-7 flex flex-wrap items-center gap-3">
                           <MagneticWrap>
                             <a
                               href="/work"
@@ -591,10 +672,10 @@ export default function App() {
                                 e.preventDefault();
                                 navigateToPage('work');
                               }}
-                              className="btn-pill-solid inline-flex h-12 items-center gap-2 px-7 text-sm font-medium whitespace-nowrap"
+                              className="group btn-pill-solid inline-flex h-12 items-center gap-2 px-6 text-sm font-medium whitespace-nowrap sm:px-7"
                             >
-                              <span>See my work</span>
-                              <ArrowRight className="h-4 w-4" />
+                              <SlotRollText>See my work</SlotRollText>
+                              <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-1" />
                             </a>
                           </MagneticWrap>
 
@@ -605,45 +686,120 @@ export default function App() {
                                 e.preventDefault();
                                 navigateToPage('about');
                               }}
-                              className="btn-pill-ghost inline-flex h-12 items-center px-7 text-sm font-medium whitespace-nowrap"
+                              className="group btn-pill-ghost inline-flex h-12 items-center px-6 text-sm font-medium whitespace-nowrap sm:px-7"
                             >
-                              Read my story
+                              <SlotRollText hoverClassName="text-[var(--accent)]">
+                                Read my story
+                              </SlotRollText>
                             </a>
                           </MagneticWrap>
                         </div>
                       </Reveal>
-                    </div>
+                    </ScrollParallax>
+
+                    {/* Mobile Second (order-2), Desktop Left (lg:order-1): 3D Tilted Editorial Portrait Card + Orbital Chips */}
+                    <ScrollParallax offset={-24} className="order-2 mx-auto w-full max-w-[420px] lg:order-1 lg:col-span-5">
+                      <Reveal y={28} duration={0.85}>
+                        <Tilt3D maxTilt={7}>
+                          <figure className="relative">
+                            {/* Subtle gold & sage atmospheric halo (replaces harsh lime-green) */}
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute -inset-4 -z-10 rounded-[36px] opacity-65 blur-2xl"
+                              style={{
+                                background:
+                                  'radial-gradient(60% 55% at 32% 28%, rgba(255,227,138,0.20) 0%, rgba(154,167,154,0.16) 48%, transparent 78%)',
+                              }}
+                            />
+
+                            <div className="relative overflow-hidden rounded-[28px] border border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl">
+                              <img
+                                src={portraitSrc}
+                                alt={`Studio portrait of ${siteContent.profile.name}`}
+                                width={900}
+                                height={1125}
+                                fetchPriority="high"
+                                className="aspect-[4/4.35] w-full object-cover object-top transition-transform duration-700 ease-out hover:scale-[1.03]"
+                              />
+                              <div
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/65 via-black/20 to-transparent"
+                              />
+                            </div>
+
+                            {/* Floating Chip 1 — Top Left (orbital vertical bob) */}
+                            <div className="animate-float-a absolute -top-3.5 left-5 hidden items-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--glass-solid)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink)] shadow-lg backdrop-blur-md sm:inline-flex">
+                              <Globe className="h-3.5 w-3.5 text-[var(--accent)]" />
+                              <span>Web Apps</span>
+                            </div>
+
+                            {/* Floating Chip 2 — Top Right (orbital vertical bob) */}
+                            <div className="animate-float-b absolute -right-3 top-10 hidden items-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--glass-solid)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink)] shadow-lg backdrop-blur-md sm:inline-flex">
+                              <Bot className="h-3.5 w-3.5 text-[var(--accent)]" />
+                              <span>AI Agents</span>
+                            </div>
+
+                            {/* Floating Chip 3 — Mid Left (orbital vertical bob) */}
+                            <div className="animate-float-c absolute -left-4 top-1/2 hidden items-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--glass-solid)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink)] shadow-lg backdrop-blur-md sm:inline-flex">
+                              <Workflow className="h-3.5 w-3.5 text-[var(--accent)]" />
+                              <span>Automations</span>
+                            </div>
+
+                            {/* Bottom Floating Status Bar Overlay */}
+                            <figcaption className="animate-pc-float absolute -bottom-3.5 right-4 left-4 flex items-center justify-between gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--glass-solid)] px-4 py-2 text-xs text-[var(--ink)] shadow-xl backdrop-blur-md sm:left-auto">
+                              <span className="inline-flex items-center gap-2">
+                                <span className="relative flex h-2 w-2" aria-hidden="true">
+                                  <span className="animate-pulse-ring absolute inline-flex h-full w-full rounded-full bg-[var(--sun)] opacity-75" />
+                                  <span className="relative inline-flex h-2 w-2 rounded-full bg-[var(--sun)]" />
+                                </span>
+                                <span className="font-medium">
+                                  <span className="text-[var(--accent)]">
+                                    {siteContent.profile.statusBadgePrefix}
+                                  </span>{' '}
+                                  {siteContent.profile.statusBadgeText}
+                                </span>
+                              </span>
+                              <span className="font-mono text-[10px] tracking-wider text-[var(--muted)] uppercase">
+                                {siteContent.profile.statusBadgeTag}
+                              </span>
+                            </figcaption>
+                          </figure>
+                        </Tilt3D>
+                      </Reveal>
+                    </ScrollParallax>
                   </div>
 
-                  {/* 4-Column Honest Snapshot Cards Strip */}
+                  {/* 4-Column Honest Snapshot Cards Strip (Unclipped Stat Numbers — Bug #5 Fixed) */}
                   {siteContent.sectionVisibility.showHeroStats && (
-                    <div
-                      className="mt-16 grid grid-cols-2 gap-4 lg:mt-20 lg:grid-cols-4"
-                      role="region"
-                      aria-label="Portfolio overview"
-                    >
-                      {[
-                        { value: String(siteContent.projects.length), label: 'PROJECTS & SYSTEMS', gold: true },
-                        { value: '01', label: 'LIVE WEB APP (ZAPLINK)', gold: false },
-                        { value: `0${siteContent.startups.length}`, label: 'VENTURES IN MOTION', gold: true },
-                        { value: String(allSkills.length), label: 'CORE TOOLS & APIS', gold: false },
-                      ].map((stat, idx) => (
-                        <Reveal key={stat.label} delay={idx * 0.08} y={20}>
-                          <SpotlightCard className="p-6 sm:p-7">
-                            <p
-                              className={`font-serif-editorial text-4xl leading-none tabular-nums sm:text-5xl ${
-                                stat.gold ? 'text-[var(--accent)]' : 'text-[var(--ink)]'
-                              }`}
-                            >
-                              {stat.value}
-                            </p>
-                            <p className="mt-3 font-mono text-[10.5px] tracking-[0.14em] text-[var(--muted)] uppercase">
-                              {stat.label}
-                            </p>
-                          </SpotlightCard>
-                        </Reveal>
-                      ))}
-                    </div>
+                    <ScrollParallax offset={12}>
+                      <div
+                        className="mt-16 grid grid-cols-2 gap-4 lg:mt-20 lg:grid-cols-4"
+                        role="region"
+                        aria-label="Portfolio overview"
+                      >
+                        {[
+                          { value: String(siteContent.projects.length), label: 'PROJECTS & SYSTEMS', gold: true },
+                          { value: '01', label: 'LIVE WEB APP (ZAPLINK)', gold: false },
+                          { value: `0${siteContent.startups.length}`, label: 'VENTURES IN MOTION', gold: true },
+                          { value: String(allSkills.length), label: 'CORE TOOLS & APIS', gold: false },
+                        ].map((stat, idx) => (
+                          <Reveal key={stat.label} delay={idx * 0.08} y={20}>
+                            <SpotlightCard className="group p-6 sm:p-7">
+                              <p
+                                className={`font-serif-editorial overflow-visible pb-1 text-4xl leading-[1.18] tabular-nums transition-transform duration-300 group-hover:-translate-y-0.5 sm:text-5xl ${
+                                  stat.gold ? 'text-[var(--accent)]' : 'text-[var(--ink)]'
+                                }`}
+                              >
+                                <CountUpStat value={stat.value} durationMs={900 + idx * 140} />
+                              </p>
+                              <p className="mt-2 font-mono text-[10.5px] tracking-[0.14em] text-[var(--muted)] uppercase transition-colors duration-300 group-hover:text-[var(--ink-soft)]">
+                                {stat.label}
+                              </p>
+                            </SpotlightCard>
+                          </Reveal>
+                        ))}
+                      </div>
+                    </ScrollParallax>
                   )}
                 </section>
 
@@ -658,11 +814,11 @@ export default function App() {
                 {/* THE STORY — Three Chapters. One Idea. (Exact Reference Obsidian + Sage + Sun Triad) */}
                 {siteContent.sectionVisibility.showChapters && <section className="chapter-aura mx-auto max-w-[1160px] px-5 py-16 sm:px-8 sm:py-24">
                   <div className="mx-auto max-w-2xl text-center">
-                    <Reveal y={14}>
-                      <p className="font-mono text-[11px] tracking-[0.18em] text-[var(--accent)] uppercase">
+                    <EyebrowReveal>
+                      <p className="font-mono text-[11px] text-[var(--accent)] uppercase">
                         The story
                       </p>
-                    </Reveal>
+                    </EyebrowReveal>
                     <h2 className="font-serif-editorial mt-3 text-4xl leading-[1.06] text-[var(--ink)] sm:text-6xl">
                       <RevealLine delay={0.08}>
                         Three chapters.{' '}
@@ -677,125 +833,155 @@ export default function App() {
                     </Reveal>
                   </div>
 
+                  <ScrollParallax offset={14}>
                   <div className="mt-12 grid grid-cols-1 gap-5 md:grid-cols-3">
                     {/* Chapter 01 Card — Exact Reference Obsidian Surface + Sun-Gold 01 + Monochrome Portrait */}
                     {isChapterPublished('about') && (
                     <Reveal delay={0.06} y={24}>
-                      <button
-                        type="button"
-                        onClick={() => navigateToPage('about')}
-                        style={{ boxShadow: 'var(--shadow)' }}
-                        className="group relative flex h-[286px] w-full flex-col justify-between overflow-hidden rounded-[24px] border border-[var(--border)] bg-[var(--surface)] p-7 text-left text-[var(--ink)] transition-all duration-300 hover:-translate-y-1 hover:border-[var(--border-strong)]"
-                      >
-                        <img
-                          src={portraitSrc}
-                          alt=""
-                          aria-hidden="true"
-                          className="pointer-events-none absolute -right-2 top-0 h-full w-[56%] object-cover object-top grayscale opacity-24 transition-all duration-500 group-hover:scale-[1.03] group-hover:opacity-34"
-                          style={{
-                            maskImage:
-                              'linear-gradient(to left, rgba(0,0,0,0.92) 32%, rgba(0,0,0,0) 100%)',
-                            WebkitMaskImage:
-                              'linear-gradient(to left, rgba(0,0,0,0.92) 32%, rgba(0,0,0,0) 100%)',
-                          }}
-                        />
-                        <div className="relative z-10">
-                          <span className="font-serif-editorial text-5xl text-[var(--accent)]">01</span>
-                          <h3 className="font-serif-editorial mt-5 italic text-3xl text-[var(--ink)]">
-                            About me
-                          </h3>
-                          <p className="mt-2 max-w-[220px] text-xs leading-relaxed text-[var(--muted)]">
-                            Who I am, my journey so far, and why I build practical AI systems.
-                          </p>
-                        </div>
-                        <span className="relative z-10 inline-flex items-center gap-1.5 font-mono text-[10.5px] font-medium tracking-[0.14em] text-[var(--accent)] uppercase">
-                          <span>Read chapter</span>
-                          <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-1" />
-                        </span>
-                      </button>
+                      <Tilt3D maxTilt={5}>
+                        <button
+                          type="button"
+                          onClick={() => navigateToPage('about')}
+                          style={{ boxShadow: 'var(--shadow)' }}
+                          className="group relative flex h-[286px] w-full flex-col justify-between overflow-hidden rounded-[24px] border border-[var(--border)] bg-[var(--surface)] p-7 text-left text-[var(--ink)] transition-all duration-300 hover:-translate-y-1 hover:border-[var(--border-strong)]"
+                        >
+                          <img
+                            src={portraitSrc}
+                            alt=""
+                            aria-hidden="true"
+                            loading="lazy"
+                            width={400}
+                            height={500}
+                            className="pointer-events-none absolute -right-2 top-0 h-full w-[56%] object-cover object-top grayscale opacity-24 transition-all duration-500 group-hover:scale-[1.03] group-hover:opacity-34"
+                            style={{
+                              maskImage:
+                                'linear-gradient(to left, rgba(0,0,0,0.92) 32%, rgba(0,0,0,0) 100%)',
+                              WebkitMaskImage:
+                                'linear-gradient(to left, rgba(0,0,0,0.92) 32%, rgba(0,0,0,0) 100%)',
+                            }}
+                          />
+                          <div className="relative z-10">
+                            <span className="font-serif-editorial inline-block text-5xl text-[var(--accent)] transition-transform duration-300 group-hover:-translate-y-0.5">
+                              01
+                            </span>
+                            <h3 className="font-serif-editorial font-tracking-hover mt-5 italic text-3xl text-[var(--ink)] group-hover:text-[var(--accent)]">
+                              About me
+                            </h3>
+                            <p className="mt-2 max-w-[220px] text-xs leading-relaxed text-[var(--muted)]">
+                              Who I am, my journey so far, and why I build practical AI systems.
+                            </p>
+                          </div>
+                          <span className="relative z-10 inline-flex items-center gap-1.5 font-mono text-[10.5px] font-medium tracking-[0.14em] text-[var(--accent)] uppercase">
+                            <SlotRollText>Read chapter</SlotRollText>
+                            <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-1" />
+                          </span>
+                        </button>
+                      </Tilt3D>
                     </Reveal>
                     )}
 
                     {/* Chapter 02 Card — Exact Reference Sage-Tinted Surface + Slate-Sage 02 + Monochrome Visual */}
                     {isChapterPublished('work') && (
                     <Reveal delay={0.14} y={24}>
-                      <button
-                        type="button"
-                        onClick={() => navigateToPage('work')}
-                        style={{
-                          boxShadow: 'var(--shadow)',
-                          background:
-                            'linear-gradient(145deg, var(--sage-soft) 0%, var(--surface) 62%, var(--surface) 100%)',
-                        }}
-                        className="group relative flex h-[286px] w-full flex-col justify-between overflow-hidden rounded-[24px] border border-[var(--border)] p-7 text-left text-[var(--ink)] transition-all duration-300 hover:-translate-y-1 hover:border-[var(--border-strong)]"
-                      >
-                        <img
-                          src={STOCK_IMAGES.darkCode}
-                          alt=""
-                          aria-hidden="true"
-                          referrerPolicy="no-referrer"
-                          className="pointer-events-none absolute right-0 top-0 h-full w-[60%] object-cover grayscale opacity-24 transition-all duration-500 group-hover:scale-[1.04] group-hover:opacity-34"
+                      <Tilt3D maxTilt={5}>
+                        <button
+                          type="button"
+                          onClick={() => navigateToPage('work')}
                           style={{
-                            maskImage:
-                              'linear-gradient(to left, rgba(0,0,0,0.92) 35%, rgba(0,0,0,0) 100%)',
-                            WebkitMaskImage:
-                              'linear-gradient(to left, rgba(0,0,0,0.92) 35%, rgba(0,0,0,0) 100%)',
+                            boxShadow: 'var(--shadow)',
+                            background:
+                              'linear-gradient(145deg, var(--sage-soft) 0%, var(--surface) 62%, var(--surface) 100%)',
                           }}
-                        />
-                        <div className="relative z-10">
-                          <span className="font-serif-editorial text-5xl text-[var(--sage)]">02</span>
-                          <h3 className="font-serif-editorial mt-5 italic text-3xl text-[var(--ink)]">
-                            What I&apos;ve built
-                          </h3>
-                          <p className="mt-2 max-w-[225px] text-xs leading-relaxed text-[var(--muted)]">
-                            3D project showcase, ZapLink live on Vercel, system blueprints &amp; notes.
-                          </p>
-                        </div>
-                        <span className="relative z-10 inline-flex items-center gap-1.5 font-mono text-[10.5px] font-medium tracking-[0.14em] text-[var(--ink-soft)] uppercase">
-                          <span>Read chapter</span>
-                          <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-1" />
-                        </span>
-                      </button>
+                          className="group relative flex h-[286px] w-full flex-col justify-between overflow-hidden rounded-[24px] border border-[var(--border)] p-7 text-left text-[var(--ink)] transition-all duration-300 hover:-translate-y-1 hover:border-[var(--border-strong)]"
+                        >
+                          <img
+                            src={STOCK_IMAGES.darkCode}
+                            alt=""
+                            aria-hidden="true"
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            className="pointer-events-none absolute right-0 top-0 h-full w-[60%] object-cover grayscale opacity-24 transition-all duration-500 group-hover:scale-[1.04] group-hover:opacity-34"
+                            style={{
+                              maskImage:
+                                'linear-gradient(to left, rgba(0,0,0,0.92) 35%, rgba(0,0,0,0) 100%)',
+                              WebkitMaskImage:
+                                'linear-gradient(to left, rgba(0,0,0,0.92) 35%, rgba(0,0,0,0) 100%)',
+                            }}
+                          />
+                          <div className="relative z-10">
+                            <span className="font-serif-editorial text-5xl text-[var(--sage)]">02</span>
+                            <h3 className="font-serif-editorial mt-5 italic text-3xl text-[var(--ink)]">
+                              What I&apos;ve built
+                            </h3>
+                            <p className="mt-2 max-w-[225px] text-xs leading-relaxed text-[var(--muted)]">
+                              3D project showcase, ZapLink live on Vercel, system blueprints &amp; notes.
+                            </p>
+                          </div>
+                          <span className="relative z-10 inline-flex items-center gap-1.5 font-mono text-[10.5px] font-medium tracking-[0.14em] text-[var(--ink-soft)] uppercase">
+                            <span>Read chapter</span>
+                            <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-1" />
+                          </span>
+                        </button>
+                      </Tilt3D>
                     </Reveal>
                     )}
 
                     {/* Chapter 03 Card — Exact Reference Sun-Yellow #FFE38A Card with Dark Ink */}
                     {isChapterPublished('now') && (
                     <Reveal delay={0.22} y={24}>
-                      <button
-                        type="button"
-                        onClick={() => navigateToPage('now')}
-                        style={{ boxShadow: 'var(--shadow)' }}
-                        className="group relative flex h-[286px] w-full flex-col justify-between overflow-hidden rounded-[24px] border border-[var(--sun)] bg-[var(--sun)] p-7 text-left text-[var(--on-sun)] transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl hover:shadow-[#FFE38A]/20"
-                      >
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute -right-8 top-0 h-full w-[58%] bg-gradient-to-l from-[#1C1D20]/30 via-[#1C1D20]/10 to-transparent"
-                        />
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute -right-4 top-8 font-sans text-5xl font-extrabold tracking-tight text-[#1C1D20]/[0.12]"
+                      <Tilt3D maxTilt={5}>
+                        <button
+                          type="button"
+                          onClick={() => navigateToPage('now')}
+                          style={{ boxShadow: 'var(--shadow)' }}
+                          className="group relative flex h-[286px] w-full flex-col justify-between overflow-hidden rounded-[24px] border border-[var(--sun)] bg-[var(--sun)] p-7 text-left text-[var(--on-sun)] transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl hover:shadow-[#FFE38A]/20"
                         >
-                          VECTORA
-                        </span>
-                        <div className="relative z-10">
-                          <span className="font-serif-editorial text-5xl text-[var(--on-sun)]">03</span>
-                          <h3 className="font-serif-editorial mt-5 italic text-3xl text-[var(--on-sun)]">
-                            What I&apos;m building now
-                          </h3>
-                          <p className="mt-2 max-w-[235px] text-xs leading-relaxed text-[var(--on-sun)]/78">
-                            Co-building VECTORA AI (Vectorai.tech), developing S³AI+, and AI tools.
-                          </p>
-                        </div>
-                        <span className="relative z-10 inline-flex items-center gap-1.5 font-mono text-[10.5px] font-medium tracking-[0.14em] text-[var(--on-sun)] uppercase">
-                          <span>Read chapter</span>
-                          <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-1" />
-                        </span>
-                      </button>
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -right-8 top-0 h-full w-[58%] bg-gradient-to-l from-[#1C1D20]/30 via-[#1C1D20]/10 to-transparent"
+                          />
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -right-4 top-8 font-sans text-5xl font-extrabold tracking-tight text-[#1C1D20]/[0.12]"
+                          >
+                            VECTORA
+                          </span>
+                          <div className="relative z-10">
+                            <span className="font-serif-editorial text-5xl text-[var(--on-sun)]">03</span>
+                            <h3 className="font-serif-editorial mt-5 italic text-3xl text-[var(--on-sun)]">
+                              What I&apos;m building now
+                            </h3>
+                            <p className="mt-2 max-w-[235px] text-xs leading-relaxed text-[var(--on-sun)]/78">
+                              Co-building VECTORA AI (Vectorai.tech), developing S³AI+, and AI tools.
+                            </p>
+                          </div>
+                          <span className="relative z-10 inline-flex items-center gap-1.5 font-mono text-[10.5px] font-medium tracking-[0.14em] text-[var(--on-sun)] uppercase">
+                            <span>Read chapter</span>
+                            <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-1" />
+                          </span>
+                        </button>
+                      </Tilt3D>
                     </Reveal>
                     )}
                   </div>
+                  </ScrollParallax>
                 </section>}
+
+                {/* WORK WITH ME — Fixed-Scope Services, Deliverables, Starting Prices & Live Availability */}
+                {siteContent.sectionVisibility.showWorkWithMe !== false && (
+                  <WorkWithMeSection
+                    services={siteContent.services}
+                    availabilityText={
+                      siteContent.profile.availabilityText || siteContent.footer.availabilityText
+                    }
+                    onStartBuild={handleStartBuildFromService}
+                  />
+                )}
+
+                {/* TESTIMONIALS — Collaborator Quotes */}
+                {siteContent.sectionVisibility.showTestimonials !== false && (
+                  <TestimonialsSection testimonials={siteContent.testimonials} />
+                )}
 
                 {/* FIND ME ONLINE — Social Media Profile Cards (Reference Website Layout) */}
                 {siteContent.sectionVisibility.showSocialCards && (
@@ -845,17 +1031,24 @@ export default function App() {
                     </Reveal>
                   </div>
 
-                  {/* Tilted Portrait + Bio Split */}
+                  {/* Tilted 3D Portrait + Bio Split */}
                   <div className="mt-16 grid grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-14">
-                    <Reveal className="mx-auto w-full max-w-[380px] lg:col-span-5" y={28}>
-                      <div className="-rotate-2 overflow-hidden rounded-[26px] border border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl transition-transform duration-500 ease-out hover:rotate-0">
-                        <img
-                          src={portraitSrc}
-                          alt={`${siteContent.profile.name} — Entrepreneur and AI Builder`}
-                          className="aspect-[4/4.6] w-full object-cover object-top"
-                        />
-                      </div>
-                    </Reveal>
+                    <ScrollParallax offset={-18} className="mx-auto w-full max-w-[380px] lg:col-span-5">
+                      <Reveal y={28}>
+                        <Tilt3D maxTilt={6}>
+                          <div className="-rotate-2 overflow-hidden rounded-[26px] border border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl transition-transform duration-500 ease-out hover:rotate-0">
+                            <img
+                              src={portraitSrc}
+                              alt={`${siteContent.profile.name} — Entrepreneur and AI Builder`}
+                              loading="lazy"
+                              width={900}
+                              height={1125}
+                              className="aspect-[4/4.6] w-full object-cover object-top"
+                            />
+                          </div>
+                        </Tilt3D>
+                      </Reveal>
+                    </ScrollParallax>
 
                     <div className="lg:col-span-7">
                       <Reveal y={18}>
@@ -1164,6 +1357,7 @@ export default function App() {
                   {/* Meaningful Replacement for Duplicate Project Grid: Interactive System Blueprints + Builder's Field Notes */}
                   <SystemsAndNotesSection
                     onSelectProject={(project) => setActiveProject(project)}
+                    onOpenNote={navigateToNote}
                     projects={siteContent.projects}
                     journalEntries={siteContent.journalEntries}
                     showBlueprints={siteContent.sectionVisibility.showSystemBlueprints}
@@ -1402,9 +1596,31 @@ export default function App() {
             )}
 
             {/* =================================================================
-                PAGE 04 — CONTACT (/contact)
-                Split Panel + Free-Text "What do you need?" Input (No Fixed Chips,
-                No Separate Subject Field) + Cloud Inbox + Gemini Decision 1 Check
+                PAGE 04 — NOTES (/notes & /notes/:slug)
+                Short Technical Notes with Individual Post Pages for Search Traffic
+            ================================================================== */}
+            {currentPage === 'notes' && (
+              <motion.div
+                key={`page-notes-${activeNoteSlug || 'index'}`}
+                initial={{ opacity: 0, y: 18 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -14 }}
+                transition={{ duration: 0.34, ease: EASE_SMOOTH }}
+              >
+                <NotesPage
+                  entries={siteContent.journalEntries}
+                  activeSlug={activeNoteSlug}
+                  onSelectNote={navigateToNote}
+                  onBackToIndex={() => navigateToPage('notes')}
+                  onNavigateContact={() => navigateToPage('contact')}
+                />
+              </motion.div>
+            )}
+
+            {/* =================================================================
+                PAGE 05 — CONTACT (/contact)
+                Split Panel + Free-Text "What do you need?" Input + Booking Link +
+                Cloud Inbox + Gemini Decision 1 Check
             ================================================================== */}
             {currentPage === 'contact' && (
               <motion.div
@@ -1419,9 +1635,19 @@ export default function App() {
                       <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:gap-12">
                         {/* Left Info & Hairline Channel Rows */}
                         <div className="lg:col-span-5">
-                          <p className="font-mono text-[10.5px] tracking-[0.18em] text-[var(--accent)] uppercase">
-                            Contact
-                          </p>
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <p className="font-mono text-[10.5px] tracking-[0.18em] text-[var(--accent)] uppercase">
+                              Contact
+                            </p>
+                            {(siteContent.profile.availabilityText || siteContent.footer.availabilityText) && (
+                              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-0.5 font-mono text-[9.5px] tracking-[0.08em] text-[var(--ink-soft)] uppercase">
+                                <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
+                                <span>
+                                  {siteContent.profile.availabilityText || siteContent.footer.availabilityText}
+                                </span>
+                              </span>
+                            )}
+                          </div>
                           <h1 className="font-serif-editorial mt-3 text-5xl leading-[1.03] text-[var(--ink)] sm:text-6xl">
                             Let&apos;s build
                             <br />
@@ -1431,6 +1657,22 @@ export default function App() {
                             Tell me what manual workflow slows you down, or the AI tool you want to
                             build. Use the AI Fit Check to instantly classify and score your workflow.
                           </p>
+
+                          {/* Direct Call Booking CTA */}
+                          {(siteContent.profile.bookingUrl || PERSONAL_PROFILE.bookingUrl) && (
+                            <div className="mt-6">
+                              <a
+                                href={siteContent.profile.bookingUrl || PERSONAL_PROFILE.bookingUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="btn-pill-solid inline-flex h-11 items-center gap-2 px-5 text-xs font-medium"
+                              >
+                                <Calendar className="h-3.5 w-3.5" />
+                                <span>Book a 15-min Intro Call</span>
+                                <ArrowUpRight className="h-3.5 w-3.5" />
+                              </a>
+                            </div>
+                          )}
 
                           <ul className="mt-8 divide-y divide-[var(--border)] border-y border-[var(--border)]">
                             <li>

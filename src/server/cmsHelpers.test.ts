@@ -5,6 +5,7 @@ import {
   computeChangedFields,
   computeProjectChangedFields,
   filterPublishedContentForPublic,
+  getNextScheduledItem,
   parseAllowedOrigins,
   promoteScheduledContent,
   validateImageBufferMagicBytes,
@@ -40,6 +41,25 @@ test('promoteScheduledContent promotes due projects and chapters without touchin
   assert.equal(result.content.chapters.work.publishState, 'published');
   assert.equal(result.content.chapters.now.publishState, 'scheduled');
   assert.equal(result.promotedItems.length, 2);
+});
+
+test('getNextScheduledItem returns the soonest upcoming scheduled project or chapter', () => {
+  const content = cloneDefaultSiteContent();
+  const now = Date.parse('2026-12-15T12:00:00.000Z');
+  assert.equal(getNextScheduledItem(content, now), null);
+
+  content.projects[0].publishState = 'scheduled';
+  content.projects[0].scheduledPublishAt = '2026-12-18T09:00:00.000Z';
+  content.chapters.work = {
+    publishState: 'scheduled',
+    scheduledPublishAt: '2026-12-16T08:00:00.000Z',
+  };
+
+  const next = getNextScheduledItem(content, now);
+  assert.ok(next);
+  assert.equal(next.type, 'chapter');
+  assert.equal(next.id, 'work');
+  assert.equal(next.scheduledPublishAt, '2026-12-16T08:00:00.000Z');
 });
 
 test('filterPublishedContentForPublic excludes draft and future-scheduled projects', () => {

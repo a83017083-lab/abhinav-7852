@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowUpRight,
@@ -8,8 +8,7 @@ import {
   Play,
   Sparkles,
 } from 'lucide-react';
-import type { ProjectItem } from '../data/portfolio';
-import { STOCK_IMAGES } from '../data/portfolio';
+import type { ProjectCategory, ProjectItem } from '../data/portfolio';
 import { resolveMediaUrl } from '../utils/publicApi';
 import { EASE_SMOOTH } from './MotionPrimitives';
 
@@ -21,36 +20,42 @@ interface ProjectCoverflowSliderProps {
 const AUTO_INTERVAL_MS = 4600;
 const DRAG_STEP_PX = 185;
 const SWIPE_DISTANCE_THRESHOLD_PX = 40;
-const SWIPE_VELOCITY_THRESHOLD = 0.25; // px per ms
+const SWIPE_VELOCITY_THRESHOLD = 0.25;
 const WHEEL_COOLDOWN_MS = 380;
 
-const FALLBACK_COVERS = [
-  STOCK_IMAGES.workspace,
-  STOCK_IMAGES.darkCode,
-  STOCK_IMAGES.minimalDesk,
-  STOCK_IMAGES.micStudio,
-  STOCK_IMAGES.serverRack,
-  STOCK_IMAGES.hardware,
+const CATEGORY_FILTERS: Array<'All' | ProjectCategory> = [
+  'All',
+  'AI Agents',
+  'Automation',
+  'Web Application',
+  'Experiments',
 ];
 
-function getProjectCover(project: ProjectItem, index: number): string {
+function getProjectCover(project: ProjectItem): string {
   if (project.previewImage) {
     return resolveMediaUrl(project.previewImage);
   }
-  return FALLBACK_COVERS[index % FALLBACK_COVERS.length];
+  return `/assets/covers/${project.id}.svg`;
 }
 
 export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
   projects,
   onSelectProject,
 }) => {
+  const [selectedCategory, setSelectedCategory] = useState<'All' | ProjectCategory>('All');
   const [activeIndex, setActiveIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(true);
   const [tickKey, setTickKey] = useState(0);
   const [dragOffsetPx, setDragOffsetPx] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
 
-  const count = projects.length;
+  const visibleProjects = useMemo(() => {
+    if (selectedCategory === 'All') return projects;
+    return projects.filter((p) => p.category === selectedCategory);
+  }, [projects, selectedCategory]);
+
+  const count = visibleProjects.length;
+  const safeIndex = count > 0 ? activeIndex % count : 0;
 
   // Pointer gesture refs for zero-lag 60/120fps drag tracking
   const pointerIdRef = useRef<number | null>(null);
@@ -86,8 +91,13 @@ export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
     return () => window.clearInterval(timer);
   }, [isPlaying, isDragging, count, tickKey]);
 
+  const handleCategorySelect = (cat: 'All' | ProjectCategory) => {
+    setSelectedCategory(cat);
+    setActiveIndex(0);
+    setTickKey((k) => k + 1);
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    // Only primary mouse button or touch/pen
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     pointerIdRef.current = e.pointerId;
     startXRef.current = e.clientX;
@@ -106,10 +116,8 @@ export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
     lastXRef.current = e.clientX;
 
     if (!isHorizontalDragRef.current) {
-      // Wait until intent is clearly horizontal so vertical page scroll stays untouched
       if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
       if (Math.abs(dy) > Math.abs(dx)) {
-        // User is scrolling vertically; release gesture tracking
         pointerIdRef.current = null;
         return;
       }
@@ -119,11 +127,10 @@ export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {
-        // Ignore if capture is unsupported in synthetic events
+        // Ignore
       }
     }
 
-    // Clamp excessive drag so cards feel elastic and responsive
     const clampedDx = Math.max(-DRAG_STEP_PX * 1.45, Math.min(DRAG_STEP_PX * 1.45, dx));
     setDragOffsetPx(clampedDx);
   };
@@ -138,7 +145,6 @@ export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
       const velocity = Math.abs(dx) / elapsed;
 
       if (Math.abs(dx) >= SWIPE_DISTANCE_THRESHOLD_PX || velocity >= SWIPE_VELOCITY_THRESHOLD) {
-        // Dragging left (dx < 0) advances to Next; dragging right (dx > 0) goes to Prev
         const steps = Math.max(1, Math.min(2, Math.round(Math.abs(dx) / DRAG_STEP_PX) || 1));
         stepBy(dx < 0 ? steps : -steps);
       }
@@ -155,7 +161,6 @@ export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
       setIsDragging(false);
       setDragOffsetPx(0);
 
-      // Suppress the synthetic click that follows pointerup after a drag
       window.setTimeout(() => {
         didDragRef.current = false;
       }, 60);
@@ -163,16 +168,12 @@ export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    // Support horizontal two-finger trackpad swipes without blocking vertical page scrolling
     if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) || Math.abs(e.deltaX) < 22) return;
     const now = performance.now();
     if (now - lastWheelNavRef.current < WHEEL_COOLDOWN_MS) return;
     lastWheelNavRef.current = now;
-    if (e.deltaX > 0) {
-      goNext();
-    } else {
-      goPrev();
-    }
+    if (e.deltaX > 0) goNext();
+    else goPrev();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -187,13 +188,12 @@ export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
 
   if (count === 0) return null;
 
-  const activeProject = projects[activeIndex];
-  const activeCover = getProjectCover(activeProject, activeIndex);
+  const activeProject = visibleProjects[safeIndex];
+  const activeCover = getProjectCover(activeProject);
   const dragShiftCards = dragOffsetPx / DRAG_STEP_PX;
 
-  // Compute circular signed offset in [-floor(n/2), floor(n/2)]
   const getOffset = (idx: number): number => {
-    let diff = idx - activeIndex;
+    let diff = idx - safeIndex;
     if (diff > count / 2) diff -= count;
     if (diff < -count / 2) diff += count;
     return diff;
@@ -202,23 +202,70 @@ export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
   return (
     <div
       style={{ boxShadow: 'var(--shadow)' }}
-      className="relative overflow-hidden rounded-[28px] border border-[var(--border)] bg-[var(--surface)] px-4 pb-6 pt-8 sm:px-8 sm:pb-8 sm:pt-10"
+      className="relative overflow-hidden rounded-[28px] border border-[var(--border)] bg-[var(--surface)] px-4 pb-6 pt-6 sm:px-8 sm:pb-8 sm:pt-8"
       role="region"
-      aria-label="Featured projects showcase slider"
+      aria-label="Featured projects 3D showcase slider"
     >
-      {/* Subtle Warm Ambient Corner Aura matching Reference */}
+      {/* Drifting Warm Ambient Corner Orbs matching Reference */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -left-24 top-0 h-72 w-72 rounded-full opacity-35 blur-3xl"
+        className="animate-glow-drift pointer-events-none absolute -left-24 top-0 h-72 w-72 rounded-full opacity-40 blur-3xl"
         style={{ background: 'radial-gradient(circle, var(--sage-soft), transparent 70%)' }}
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -right-24 bottom-0 h-80 w-80 rounded-full opacity-55 blur-3xl"
+        className="animate-glow-drift pointer-events-none absolute -right-24 bottom-0 h-80 w-80 rounded-full opacity-55 blur-3xl"
         style={{ background: 'radial-gradient(circle, var(--glow), transparent 70%)' }}
       />
 
-      {/* 3D Perspective Fanned Coverflow Stage — Touch/Hand Swipe, Mouse Drag, Trackpad & Arrows */}
+      {/* Reference-Style Category Filter Tablist */}
+      <div className="relative z-20 mb-4 flex justify-center">
+        <div
+          role="tablist"
+          aria-label="Filter projects by category"
+          className="inline-flex flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 sm:rounded-full"
+        >
+          {CATEGORY_FILTERS.map((cat) => {
+            const catCount =
+              cat === 'All' ? projects.length : projects.filter((p) => p.category === cat).length;
+            if (cat !== 'All' && catCount === 0) return null;
+            const selected = selectedCategory === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => handleCategorySelect(cat)}
+                className={`relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                  selected
+                    ? 'text-[var(--on-sun)]'
+                    : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                }`}
+              >
+                {selected && (
+                  <motion.span
+                    layoutId="coverflow-cat-pill"
+                    transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+                    className="absolute inset-0 rounded-full bg-[var(--sun)]"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10">{cat}</span>
+                <span
+                  className={`relative z-10 font-mono text-[10px] ${
+                    selected ? 'text-[var(--on-sun)]/75' : 'text-[var(--muted)]/80'
+                  }`}
+                >
+                  {catCount}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 3D Perspective Fanned Coverflow Stage with Reference Rotating Ring */}
       <div
         tabIndex={0}
         onPointerDown={handlePointerDown}
@@ -228,12 +275,37 @@ export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
         onWheel={handleWheel}
         onKeyDown={handleKeyDown}
         aria-roledescription="carousel"
-        className={`relative mx-auto flex h-[340px] w-full max-w-[920px] select-none touch-pan-y items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60 sm:h-[395px] ${
+        className={`relative mx-auto flex h-[360px] w-full max-w-[940px] select-none touch-pan-y items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60 sm:h-[415px] ${
           isDragging ? 'cursor-grabbing' : 'cursor-grab'
         }`}
         style={{ perspective: '1200px' }}
       >
-        {projects.map((project, idx) => {
+        {/* Reference Rotating Circular Typography Ring Behind Center Card */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 420 420"
+          className="animate-fan-ring pointer-events-none absolute h-[340px] w-[340px] opacity-35 sm:h-[390px] sm:w-[390px]"
+        >
+          <defs>
+            <path
+              id="coverflow-ring-path"
+              d="M 210, 210 m -175, 0 a 175,175 0 1,1 350,0 a 175,175 0 1,1 -350,0"
+            />
+          </defs>
+          <text
+            fill="currentColor"
+            className="text-[var(--accent)]"
+            fontSize="10.5"
+            fontFamily="Geist Mono, monospace"
+            letterSpacing="4.6"
+          >
+            <textPath href="#coverflow-ring-path">
+              PROJECTS ✦ AI AGENTS ✦ AUTOMATIONS ✦ WEB APPS ✦ TAP TO OPEN ✦
+            </textPath>
+          </text>
+        </svg>
+
+        {visibleProjects.map((project, idx) => {
           const baseOffset = getOffset(idx);
           const effectiveOffset = baseOffset + dragShiftCards;
           const abs = Math.abs(effectiveOffset);
@@ -242,12 +314,14 @@ export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
           if (!isVisible) return null;
 
           const isCenter = baseOffset === 0;
-          const xPercent = effectiveOffset * 56;
+          const xPercent = effectiveOffset * 58;
           const scale = Math.max(0.7, 1 - abs * 0.14);
-          const rotateY = Math.max(-34, Math.min(34, effectiveOffset * -16));
+          const rotateY = Math.max(-36, Math.min(36, effectiveOffset * -17));
+          const translateZ = isCenter ? 24 : -abs * 40;
           const opacity = Math.max(0.22, 1 - abs * 0.34);
           const zIndex = Math.round(30 - abs * 10);
-          const cover = getProjectCover(project, idx);
+          const cover = getProjectCover(project);
+          const primaryMetric = project.resultMetrics?.[0];
 
           return (
             <motion.button
@@ -272,6 +346,7 @@ export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
                 x: `${xPercent}%`,
                 scale,
                 rotateY,
+                z: translateZ,
                 opacity,
                 zIndex,
               }}
@@ -281,9 +356,9 @@ export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
                   : { duration: 0.52, ease: EASE_SMOOTH }
               }
               style={{ transformStyle: 'preserve-3d' }}
-              className={`group absolute flex h-[305px] w-[225px] flex-col overflow-hidden rounded-[22px] border text-left shadow-2xl sm:h-[355px] sm:w-[262px] ${
+              className={`group absolute flex h-[320px] w-[235px] flex-col overflow-hidden rounded-[22px] border text-left shadow-2xl sm:h-[365px] sm:w-[272px] ${
                 isCenter
-                  ? 'border-[#FFE38A]/55 bg-[#0F0F11] ring-1 ring-[#FFE38A]/25'
+                  ? 'animate-cf-float border-[#FFE38A]/60 bg-[#0F0F11] ring-1 ring-[#FFE38A]/30'
                   : 'border-white/12 bg-[#0F0F11]'
               }`}
             >
@@ -291,33 +366,43 @@ export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
               <div className="relative h-full w-full overflow-hidden">
                 <img
                   src={cover}
-                  alt={project.title}
+                  alt={`${project.title} — ${project.categoryDisplay} cover graphic`}
                   draggable={false}
                   loading="lazy"
                   decoding="async"
-                  referrerPolicy="no-referrer"
+                  width={272}
+                  height={365}
                   className={`pointer-events-none h-full w-full object-cover transition-transform duration-700 ease-out ${
-                    isCenter ? 'scale-[1.01] group-hover:scale-[1.06]' : 'scale-100'
+                    isCenter ? 'scale-[1.02] group-hover:scale-[1.07]' : 'scale-100'
                   }`}
                 />
                 <div
-                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black via-black/45 to-black/25"
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black via-black/50 to-black/20"
                   aria-hidden="true"
                 />
 
-                {/* Top Badge (LIVE / Featured on ZapLink or Center Index) */}
-                {isCenter && (
-                  <span className="absolute right-3 top-3 rounded-full bg-[#FFE38A] px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-[#1C1D20] uppercase shadow">
-                    {project.liveUrl ? 'LIVE' : project.number}
-                  </span>
-                )}
+                {/* Top Badges: Metric Result + Status */}
+                <div className="absolute inset-x-3 top-3 flex items-center justify-between gap-2">
+                  {primaryMetric ? (
+                    <span className="truncate rounded-full border border-white/15 bg-black/70 px-2.5 py-0.5 font-mono text-[9.5px] font-medium text-[#FFE38A] backdrop-blur-sm">
+                      {primaryMetric}
+                    </span>
+                  ) : (
+                    <span />
+                  )}
+                  {isCenter && (
+                    <span className="shrink-0 rounded-full bg-[#FFE38A] px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-[#1C1D20] uppercase shadow">
+                      {project.liveUrl ? 'LIVE' : project.number}
+                    </span>
+                  )}
+                </div>
 
                 {/* Center Gold Play/Inspect Medallion */}
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <span
                     className={`flex h-12 w-12 items-center justify-center rounded-full transition-transform duration-300 ${
                       isCenter
-                        ? 'bg-[#FFE38A] text-[#1C1D20] shadow-lg shadow-[#FFE38A]/25 group-hover:scale-110'
+                        ? 'bg-[#FFE38A] text-[#1C1D20] shadow-lg shadow-[#FFE38A]/30 group-hover:scale-110'
                         : 'bg-black/55 text-white/75 backdrop-blur-sm'
                     }`}
                   >
@@ -329,13 +414,13 @@ export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
                   </span>
                 </div>
 
-                {/* Bottom Card Title & Stack */}
+                {/* Bottom Card Title, Summary & Action */}
                 <div className="absolute inset-x-0 bottom-0 p-4 text-center">
                   <p className="font-serif-editorial truncate text-xl leading-tight text-[#F2F4F1]">
                     {project.title}
                   </p>
-                  <p className="mt-1 truncate font-mono text-[10px] tracking-[0.12em] text-[#D0D3CF]/80 uppercase">
-                    {project.categoryDisplay} · {project.status}
+                  <p className="mt-1 truncate font-mono text-[10px] tracking-[0.12em] text-[#D0D3CF]/85 uppercase">
+                    {project.categoryDisplay} · {project.liveUrl ? 'Live Demo' : 'Walkthrough'}
                   </p>
                 </div>
               </div>
@@ -346,12 +431,11 @@ export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
 
       {/* Subtle Gesture Hint */}
       <p className="mt-1 text-center font-mono text-[10px] tracking-[0.14em] text-[var(--muted)]/80 uppercase">
-        Swipe or drag cards · Use arrows or buttons
+        Swipe or drag 3D cards · Use arrows or buttons · Tap center card for case study
       </p>
 
-      {/* Bottom Media-Deck Control Pill (Exact Replica of Reference Control Bar) */}
-      <div className="relative z-40 mx-auto mt-4 flex w-full max-w-[680px] flex-wrap items-center justify-between gap-3 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 px-3 py-2 shadow-xl sm:flex-nowrap sm:px-4">
-        {/* Transport Controls */}
+      {/* Bottom Media-Deck Control Pill */}
+      <div className="relative z-40 mx-auto mt-4 flex w-full max-w-[700px] flex-wrap items-center justify-between gap-3 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 px-3 py-2 shadow-xl sm:flex-nowrap sm:px-4">
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -389,7 +473,8 @@ export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
             src={activeCover}
             alt=""
             aria-hidden="true"
-            referrerPolicy="no-referrer"
+            width={28}
+            height={28}
             className="h-7 w-7 shrink-0 rounded-md object-cover"
           />
           <div className="min-w-0 flex-1">
@@ -397,11 +482,11 @@ export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
               {activeProject.title}
             </p>
             <p className="truncate text-[10px] text-[var(--muted)]">
-              {activeProject.technologies.slice(0, 3).join(' · ')}
+              {(activeProject.resultMetrics?.[0] ? `${activeProject.resultMetrics[0]} · ` : '') +
+                activeProject.technologies.slice(0, 2).join(' · ')}
             </p>
           </div>
 
-          {/* Subtle Equalizer Activity Bars */}
           <div className="hidden items-end gap-[2px] pr-1 sm:flex" aria-hidden="true">
             <span
               className={`h-3 w-[2px] rounded-full bg-[var(--accent)] ${
@@ -420,7 +505,6 @@ export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
             />
           </div>
 
-          {/* Animated Auto-Advance Progress Line */}
           {isPlaying && (
             <motion.span
               key={`bar-${tickKey}`}
@@ -437,7 +521,7 @@ export const ProjectCoverflowSlider: React.FC<ProjectCoverflowSliderProps> = ({
         {/* Counter + Inspect Action */}
         <div className="flex items-center gap-2 pr-1">
           <span className="font-mono text-[11px] text-[var(--muted)] tabular-nums">
-            {String(activeIndex + 1).padStart(2, '0')} / {String(count).padStart(2, '0')}
+            {String(safeIndex + 1).padStart(2, '0')} / {String(count).padStart(2, '0')}
           </span>
           <button
             type="button"

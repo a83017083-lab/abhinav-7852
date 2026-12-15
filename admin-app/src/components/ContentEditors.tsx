@@ -5,9 +5,11 @@ import {
   CalendarClock,
   ChevronDown,
   ChevronUp,
+  Copy,
   Eye,
   EyeOff,
   Globe,
+  GripVertical,
   History,
   Image as ImageIcon,
   Plus,
@@ -22,7 +24,9 @@ import type {
   ProjectItem,
   ProjectVersionEntry,
   PublishState,
+  ServiceOffering,
   SiteContent,
+  TestimonialItem,
 } from '../types';
 
 const inputCls =
@@ -264,6 +268,39 @@ export const ProfileAndHeroEditor: React.FC<{
               onChange={(e) => updateProfile({ statusBadgeText: e.target.value })}
             />
           </div>
+          <div>
+            <label className={labelCls}>Live Availability Chip (Hero, Services & Footer)</label>
+            <input
+              className={inputCls}
+              placeholder="e.g. 2 slots open for January"
+              value={draft.profile.availabilityText || draft.footer.availabilityText || ''}
+              onChange={(e) => {
+                onChange({
+                  ...draft,
+                  profile: { ...draft.profile, availabilityText: e.target.value },
+                  footer: { ...draft.footer, availabilityText: e.target.value },
+                });
+              }}
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Resume PDF URL</label>
+            <input
+              className={inputCls}
+              placeholder="/assets/Abhinav-Kumar-Resume.pdf"
+              value={draft.profile.resumeUrl || ''}
+              onChange={(e) => updateProfile({ resumeUrl: e.target.value })}
+            />
+          </div>
+          <div className="md:col-span-2">
+            <label className={labelCls}>Call Booking Link (Calendly / Cal.com)</label>
+            <input
+              className={inputCls}
+              placeholder="https://cal.com/your-handle/15min"
+              value={draft.profile.bookingUrl || ''}
+              onChange={(e) => updateProfile({ bookingUrl: e.target.value })}
+            />
+          </div>
         </div>
       </div>
 
@@ -433,6 +470,8 @@ export const ProjectsEditor: React.FC<{
     });
   };
 
+  const [draggedProjIdx, setDraggedProjIdx] = useState<number | null>(null);
+
   const moveProject = (originalIdx: number, delta: -1 | 1) => {
     const target = originalIdx + delta;
     if (target < 0 || target >= draft.projects.length) return;
@@ -440,6 +479,34 @@ export const ProjectsEditor: React.FC<{
     const [moved] = next.splice(originalIdx, 1);
     next.splice(target, 0, moved);
     onChange({ ...draft, projects: next });
+  };
+
+  const reorderProjectTo = (fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0) return;
+    const next = [...draft.projects];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    onChange({ ...draft, projects: next });
+  };
+
+  const duplicateProject = (originalIdx: number) => {
+    const source = draft.projects[originalIdx];
+    if (!source) return;
+    const copyId = `${source.id}-copy-${Date.now().toString(36)}`;
+    const copy: ProjectItem = {
+      ...JSON.parse(JSON.stringify(source)),
+      id: copyId,
+      slug: `${source.slug || source.id}-copy`,
+      number: String(draft.projects.length + 1).padStart(2, '0'),
+      title: `${source.title} (Copy)`,
+      publishState: 'draft',
+      scheduledPublishAt: undefined,
+      updatedAt: new Date().toISOString(),
+    };
+    const next = [...draft.projects];
+    next.splice(originalIdx + 1, 0, copy);
+    onChange({ ...draft, projects: next });
+    setExpandedId(copyId);
   };
 
   const addNewProject = () => {
@@ -626,14 +693,37 @@ export const ProjectsEditor: React.FC<{
             const isHistoryOpen = historyProjectId === project.id;
 
             return (
-              <div key={project.id} className={cardCls}>
+              <div
+                key={project.id}
+                draggable={sortBy === 'order'}
+                onDragStart={() => setDraggedProjIdx(originalIndex)}
+                onDragOver={(e) => {
+                  if (sortBy === 'order') e.preventDefault();
+                }}
+                onDrop={() => {
+                  if (sortBy === 'order' && draggedProjIdx !== null) {
+                    reorderProjectTo(draggedProjIdx, originalIndex);
+                  }
+                  setDraggedProjIdx(null);
+                }}
+                onDragEnd={() => setDraggedProjIdx(null)}
+                className={`${cardCls} ${draggedProjIdx === originalIndex ? 'opacity-60 border-[var(--accent-gold)]' : ''}`}
+              >
                 {/* Summary Row */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <button
                     type="button"
                     onClick={() => setExpandedId(isOpen ? null : project.id)}
-                    className="flex items-start sm:items-center gap-3 text-left min-w-0 flex-1"
+                    className="flex items-start sm:items-center gap-2.5 text-left min-w-0 flex-1"
                   >
+                    {sortBy === 'order' && (
+                      <span
+                        title="Drag to reorder"
+                        className="mt-0.5 sm:mt-0 cursor-grab text-[var(--ink-muted)] hover:text-[var(--accent-gold)]"
+                      >
+                        <GripVertical className="w-4 h-4" />
+                      </span>
+                    )}
                     <span className="mt-0.5 sm:mt-0 text-[var(--ink-muted)]">
                       {isOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                     </span>
@@ -719,6 +809,15 @@ export const ProjectsEditor: React.FC<{
                         </button>
                       </>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={() => duplicateProject(originalIndex)}
+                      className="p-1.5 rounded-lg border border-[var(--border-subtle)] text-[var(--ink-muted)] hover:text-[var(--accent-gold)] hover:border-[var(--accent-gold)]"
+                      title="Duplicate project"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
 
                     <button
                       type="button"
@@ -927,7 +1026,44 @@ export const ProjectsEditor: React.FC<{
                     </div>
 
                     <div>
-                      <label className={labelCls}>Live URL (optional)</label>
+                      <label className={labelCls}>URL Slug</label>
+                      <input
+                        className={inputCls}
+                        placeholder="e.g. whatsapp-ai-agent"
+                        value={project.slug || project.id}
+                        onChange={(e) => updateProjectById(project.id, { slug: e.target.value })}
+                      />
+                    </div>
+
+                    <div>
+                      <label className={labelCls}>Result Metrics (comma-separated badges)</label>
+                      <input
+                        className={inputCls}
+                        placeholder="e.g. 12+ hrs saved/week, < 3s response"
+                        value={(project.resultMetrics || []).join(', ')}
+                        onChange={(e) =>
+                          updateProjectById(project.id, {
+                            resultMetrics: e.target.value
+                              .split(',')
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                          })
+                        }
+                      />
+                    </div>
+
+                    <div className="md:col-span-2">
+                      <label className={labelCls}>Outcome / Measurable Impact</label>
+                      <textarea
+                        rows={2}
+                        className={inputCls}
+                        value={project.outcome || ''}
+                        onChange={(e) => updateProjectById(project.id, { outcome: e.target.value })}
+                      />
+                    </div>
+
+                    <div>
+                      <label className={labelCls}>Live Demo URL (optional)</label>
                       <input
                         className={inputCls}
                         placeholder="https://..."
@@ -935,6 +1071,34 @@ export const ProjectsEditor: React.FC<{
                         onChange={(e) =>
                           updateProjectById(project.id, {
                             liveUrl: e.target.value.trim() || undefined,
+                          })
+                        }
+                      />
+                    </div>
+
+                    <div>
+                      <label className={labelCls}>Walkthrough Video / Loom URL (optional)</label>
+                      <input
+                        className={inputCls}
+                        placeholder="https://..."
+                        value={project.walkthroughUrl || ''}
+                        onChange={(e) =>
+                          updateProjectById(project.id, {
+                            walkthroughUrl: e.target.value.trim() || undefined,
+                          })
+                        }
+                      />
+                    </div>
+
+                    <div>
+                      <label className={labelCls}>GitHub Repo URL (optional)</label>
+                      <input
+                        className={inputCls}
+                        placeholder="https://github.com/..."
+                        value={project.repoUrl || ''}
+                        onChange={(e) =>
+                          updateProjectById(project.id, {
+                            repoUrl: e.target.value.trim() || undefined,
                           })
                         }
                       />
@@ -1231,85 +1395,420 @@ export const JourneyAndLearningEditor: React.FC<{
 };
 
 // =============================================================================
-// 4. VENTURES & NOW EDITOR
+// 4. VENTURES, WORK WITH ME SERVICES & TESTIMONIALS EDITOR
 // =============================================================================
 export const VenturesAndNowEditor: React.FC<{
   draft: SiteContent;
   onChange: (next: SiteContent) => void;
-}> = ({ draft, onChange }) => (
-  <div className="space-y-5">
-    {draft.startups.map((st, idx) => (
-      <div key={st.id} className={cardCls}>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+}> = ({ draft, onChange }) => {
+  const services: ServiceOffering[] = draft.services ?? [];
+  const testimonials: TestimonialItem[] = draft.testimonials ?? [];
+  const [dragServiceIdx, setDragServiceIdx] = useState<number | null>(null);
+  const [dragQuoteIdx, setDragQuoteIdx] = useState<number | null>(null);
+
+  const reorderList = <T,>(items: T[], from: number, to: number): T[] => {
+    if (from === to || from < 0 || to < 0) return items;
+    const next = [...items];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    return next;
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Ventures */}
+      <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="font-serif-editorial text-2xl text-[var(--ink-primary)]">
+            Ventures & <span className="italic text-[var(--accent-gold)]">Now.</span>
+          </h3>
+        </div>
+        {draft.startups.map((st, idx) => (
+          <div key={st.id} className={cardCls}>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className={labelCls}>Venture Name</label>
+                <input
+                  className={inputCls}
+                  value={st.name}
+                  onChange={(e) => {
+                    const next = [...draft.startups];
+                    next[idx] = { ...st, name: e.target.value };
+                    onChange({ ...draft, startups: next });
+                  }}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Role</label>
+                <input
+                  className={inputCls}
+                  value={st.role}
+                  onChange={(e) => {
+                    const next = [...draft.startups];
+                    next[idx] = { ...st, role: e.target.value };
+                    onChange({ ...draft, startups: next });
+                  }}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Website / Status</label>
+                <input
+                  className={inputCls}
+                  value={st.websiteStatus}
+                  onChange={(e) => {
+                    const next = [...draft.startups];
+                    next[idx] = { ...st, websiteStatus: e.target.value };
+                    onChange({ ...draft, startups: next });
+                  }}
+                />
+              </div>
+              <div className="md:col-span-3">
+                <label className={labelCls}>Services / Focus (comma-separated)</label>
+                <input
+                  className={inputCls}
+                  value={st.services.join(', ')}
+                  onChange={(e) => {
+                    const next = [...draft.startups];
+                    next[idx] = {
+                      ...st,
+                      services: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
+                    };
+                    onChange({ ...draft, startups: next });
+                  }}
+                />
+              </div>
+              <div className="md:col-span-3">
+                <label className={labelCls}>Description</label>
+                <textarea
+                  rows={2}
+                  className={inputCls}
+                  value={st.description}
+                  onChange={(e) => {
+                    const next = [...draft.startups];
+                    next[idx] = { ...st, description: e.target.value };
+                    onChange({ ...draft, startups: next });
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Work With Me Services (Create, Edit, Duplicate, Drag-Reorder, Delete) */}
+      <div className={cardCls}>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div>
-            <label className={labelCls}>Venture Name</label>
-            <input
-              className={inputCls}
-              value={st.name}
-              onChange={(e) => {
-                const next = [...draft.startups];
-                next[idx] = { ...st, name: e.target.value };
-                onChange({ ...draft, startups: next });
-              }}
-            />
+            <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--accent-gold)]">
+              Work With Me · Drag rows to reorder
+            </p>
+            <h3 className="font-serif-editorial text-2xl text-[var(--ink-primary)]">
+              Service <span className="italic text-[var(--accent-gold)]">Offerings.</span>
+            </h3>
           </div>
-          <div>
-            <label className={labelCls}>Role</label>
-            <input
-              className={inputCls}
-              value={st.role}
-              onChange={(e) => {
-                const next = [...draft.startups];
-                next[idx] = { ...st, role: e.target.value };
-                onChange({ ...draft, startups: next });
+          <button
+            type="button"
+            onClick={() =>
+              onChange({
+                ...draft,
+                services: [
+                  ...services,
+                  {
+                    id: `srv-${Date.now()}`,
+                    title: 'New Service Offering',
+                    tagline: 'Custom Build',
+                    priceRange: '$500 – $1,500',
+                    turnaround: '1 – 2 weeks',
+                    summary: 'Describe what this package delivers.',
+                    includes: ['Architecture & build', 'Documentation & handoff'],
+                  },
+                ],
+              })
+            }
+            className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--ink-primary)] hover:border-[var(--accent-gold)]"
+          >
+            <Plus className="w-3 h-3" /> Add Service
+          </button>
+        </div>
+
+        <div className="space-y-3">
+          {services.map((srv, idx) => (
+            <div
+              key={srv.id}
+              draggable
+              onDragStart={() => setDragServiceIdx(idx)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={() => {
+                if (dragServiceIdx !== null) {
+                  onChange({ ...draft, services: reorderList(services, dragServiceIdx, idx) });
+                }
+                setDragServiceIdx(null);
               }}
-            />
-          </div>
-          <div>
-            <label className={labelCls}>Website / Status</label>
-            <input
-              className={inputCls}
-              value={st.websiteStatus}
-              onChange={(e) => {
-                const next = [...draft.startups];
-                next[idx] = { ...st, websiteStatus: e.target.value };
-                onChange({ ...draft, startups: next });
-              }}
-            />
-          </div>
-          <div className="md:col-span-3">
-            <label className={labelCls}>Services / Focus (comma-separated)</label>
-            <input
-              className={inputCls}
-              value={st.services.join(', ')}
-              onChange={(e) => {
-                const next = [...draft.startups];
-                next[idx] = {
-                  ...st,
-                  services: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
-                };
-                onChange({ ...draft, startups: next });
-              }}
-            />
-          </div>
-          <div className="md:col-span-3">
-            <label className={labelCls}>Description</label>
-            <textarea
-              rows={3}
-              className={inputCls}
-              value={st.description}
-              onChange={(e) => {
-                const next = [...draft.startups];
-                next[idx] = { ...st, description: e.target.value };
-                onChange({ ...draft, startups: next });
-              }}
-            />
-          </div>
+              onDragEnd={() => setDragServiceIdx(null)}
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-medium text-[var(--ink-primary)]">
+                  <GripVertical className="w-4 h-4 cursor-grab text-[var(--ink-muted)]" />
+                  <span>{srv.title}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    title="Duplicate service"
+                    onClick={() => {
+                      const copy: ServiceOffering = {
+                        ...srv,
+                        id: `srv-${Date.now()}`,
+                        title: `${srv.title} (Copy)`,
+                        includes: [...srv.includes],
+                      };
+                      const next = [...services];
+                      next.splice(idx + 1, 0, copy);
+                      onChange({ ...draft, services: next });
+                    }}
+                    className="p-1.5 rounded-lg border border-[var(--border-subtle)] text-[var(--ink-muted)] hover:text-[var(--accent-gold)]"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    title="Delete service"
+                    onClick={() =>
+                      onChange({ ...draft, services: services.filter((_, i) => i !== idx) })
+                    }
+                    className="p-1.5 rounded-lg border border-rose-500/30 text-rose-400 hover:bg-rose-500/10"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className={labelCls}>Title</label>
+                  <input
+                    className={inputCls}
+                    value={srv.title}
+                    onChange={(e) => {
+                      const next = [...services];
+                      next[idx] = { ...srv, title: e.target.value };
+                      onChange({ ...draft, services: next });
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>Starting Price Range</label>
+                  <input
+                    className={inputCls}
+                    value={srv.priceRange}
+                    onChange={(e) => {
+                      const next = [...services];
+                      next[idx] = { ...srv, priceRange: e.target.value };
+                      onChange({ ...draft, services: next });
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>Turnaround</label>
+                  <input
+                    className={inputCls}
+                    value={srv.turnaround}
+                    onChange={(e) => {
+                      const next = [...services];
+                      next[idx] = { ...srv, turnaround: e.target.value };
+                      onChange({ ...draft, services: next });
+                    }}
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className={labelCls}>Summary</label>
+                  <input
+                    className={inputCls}
+                    value={srv.summary}
+                    onChange={(e) => {
+                      const next = [...services];
+                      next[idx] = { ...srv, summary: e.target.value };
+                      onChange({ ...draft, services: next });
+                    }}
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className={labelCls}>Deliverables (one per line)</label>
+                  <textarea
+                    rows={3}
+                    className={inputCls}
+                    value={srv.includes.join('\n')}
+                    onChange={(e) => {
+                      const next = [...services];
+                      next[idx] = {
+                        ...srv,
+                        includes: e.target.value.split('\n').map((s) => s.trim()).filter(Boolean),
+                      };
+                      onChange({ ...draft, services: next });
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          ))}
         </div>
       </div>
-    ))}
-  </div>
-);
+
+      {/* Testimonials (Create, Edit, Duplicate, Drag-Reorder, Delete) */}
+      <div className={cardCls}>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--accent-gold)]">
+              Collaborator Quotes · Drag rows to reorder
+            </p>
+            <h3 className="font-serif-editorial text-2xl text-[var(--ink-primary)]">
+              Client <span className="italic text-[var(--accent-gold)]">Testimonials.</span>
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              onChange({
+                ...draft,
+                testimonials: [
+                  ...testimonials,
+                  {
+                    id: `test-${Date.now()}`,
+                    quote: 'Add your real collaborator quote here.',
+                    name: 'Client Name',
+                    role: 'Founder',
+                    company: 'Company',
+                    isPlaceholder: false,
+                  },
+                ],
+              })
+            }
+            className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--ink-primary)] hover:border-[var(--accent-gold)]"
+          >
+            <Plus className="w-3 h-3" /> Add Quote
+          </button>
+        </div>
+
+        <div className="space-y-3">
+          {testimonials.map((t, idx) => (
+            <div
+              key={t.id}
+              draggable
+              onDragStart={() => setDragQuoteIdx(idx)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={() => {
+                if (dragQuoteIdx !== null) {
+                  onChange({
+                    ...draft,
+                    testimonials: reorderList(testimonials, dragQuoteIdx, idx),
+                  });
+                }
+                setDragQuoteIdx(null);
+              }}
+              onDragEnd={() => setDragQuoteIdx(null)}
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-medium text-[var(--ink-primary)]">
+                  <GripVertical className="w-4 h-4 cursor-grab text-[var(--ink-muted)]" />
+                  <span>{t.name}</span>
+                  {t.isPlaceholder && (
+                    <span className="rounded-full border border-[var(--border-strong)] px-2 py-0.5 font-mono text-[9px] text-[var(--ink-muted)] uppercase">
+                      Sample Placeholder
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    title="Duplicate testimonial"
+                    onClick={() => {
+                      const copy: TestimonialItem = {
+                        ...t,
+                        id: `test-${Date.now()}`,
+                        name: `${t.name} (Copy)`,
+                      };
+                      const next = [...testimonials];
+                      next.splice(idx + 1, 0, copy);
+                      onChange({ ...draft, testimonials: next });
+                    }}
+                    className="p-1.5 rounded-lg border border-[var(--border-subtle)] text-[var(--ink-muted)] hover:text-[var(--accent-gold)]"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    title="Delete testimonial"
+                    onClick={() =>
+                      onChange({
+                        ...draft,
+                        testimonials: testimonials.filter((_, i) => i !== idx),
+                      })
+                    }
+                    className="p-1.5 rounded-lg border border-rose-500/30 text-rose-400 hover:bg-rose-500/10"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className={labelCls}>Name</label>
+                  <input
+                    className={inputCls}
+                    value={t.name}
+                    onChange={(e) => {
+                      const next = [...testimonials];
+                      next[idx] = { ...t, name: e.target.value, isPlaceholder: false };
+                      onChange({ ...draft, testimonials: next });
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>Role</label>
+                  <input
+                    className={inputCls}
+                    value={t.role}
+                    onChange={(e) => {
+                      const next = [...testimonials];
+                      next[idx] = { ...t, role: e.target.value, isPlaceholder: false };
+                      onChange({ ...draft, testimonials: next });
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>Company</label>
+                  <input
+                    className={inputCls}
+                    value={t.company}
+                    onChange={(e) => {
+                      const next = [...testimonials];
+                      next[idx] = { ...t, company: e.target.value, isPlaceholder: false };
+                      onChange({ ...draft, testimonials: next });
+                    }}
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className={labelCls}>Quote</label>
+                  <textarea
+                    rows={2}
+                    className={inputCls}
+                    value={t.quote}
+                    onChange={(e) => {
+                      const next = [...testimonials];
+                      next[idx] = { ...t, quote: e.target.value, isPlaceholder: false };
+                      onChange({ ...draft, testimonials: next });
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
 
 // =============================================================================
 // 5. SKILLS, FIELD NOTES & SOCIAL CARDS EDITOR
@@ -1371,11 +1870,15 @@ export const SkillsNotesSocialEditor: React.FC<{
               journalEntries: [
                 {
                   id: `note-${Date.now()}`,
+                  slug: `builder-note-${Date.now().toString(36)}`,
                   title: 'New Builder Note',
                   topic: 'Systems',
                   statusLabel: 'Field Note',
+                  publishedAt: new Date().toISOString().slice(0, 10),
+                  readTime: '3 min read',
                   summary: 'Summary of field note.',
                   notes: ['Key lesson one'],
+                  body: ['Write the full post body here.'],
                 },
                 ...draft.journalEntries,
               ],
@@ -1389,9 +1892,9 @@ export const SkillsNotesSocialEditor: React.FC<{
       <div className="space-y-3">
         {draft.journalEntries.map((note, idx) => (
           <div key={note.id} className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3.5 space-y-2.5">
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <input
-                className={`${inputCls} flex-1`}
+                className={`${inputCls} flex-1 min-w-[200px]`}
                 value={note.title}
                 onChange={(e) => {
                   const next = [...draft.journalEntries];
@@ -1399,8 +1902,39 @@ export const SkillsNotesSocialEditor: React.FC<{
                   onChange({ ...draft, journalEntries: next });
                 }}
               />
+              <input
+                className={`${inputCls} w-44`}
+                placeholder="url-slug"
+                value={note.slug || note.id}
+                onChange={(e) => {
+                  const next = [...draft.journalEntries];
+                  next[idx] = { ...note, slug: e.target.value };
+                  onChange({ ...draft, journalEntries: next });
+                }}
+              />
               <button
                 type="button"
+                title="Duplicate note"
+                onClick={() => {
+                  const copy = {
+                    ...note,
+                    id: `note-${Date.now()}`,
+                    slug: `${note.slug || note.id}-copy`,
+                    title: `${note.title} (Copy)`,
+                    notes: [...note.notes],
+                    body: note.body ? [...note.body] : [],
+                  };
+                  const next = [...draft.journalEntries];
+                  next.splice(idx + 1, 0, copy);
+                  onChange({ ...draft, journalEntries: next });
+                }}
+                className="p-2 rounded-xl border border-[var(--border-subtle)] text-[var(--ink-muted)] hover:text-[var(--accent-gold)]"
+              >
+                <Copy className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                title="Delete note"
                 onClick={() =>
                   onChange({
                     ...draft,
@@ -1415,10 +1949,28 @@ export const SkillsNotesSocialEditor: React.FC<{
             <textarea
               rows={2}
               className={inputCls}
+              placeholder="Short summary..."
               value={note.summary}
               onChange={(e) => {
                 const next = [...draft.journalEntries];
                 next[idx] = { ...note, summary: e.target.value };
+                onChange({ ...draft, journalEntries: next });
+              }}
+            />
+            <textarea
+              rows={3}
+              className={inputCls}
+              placeholder="Full post paragraphs (blank line between paragraphs)..."
+              value={(note.body || []).join('\n\n')}
+              onChange={(e) => {
+                const next = [...draft.journalEntries];
+                next[idx] = {
+                  ...note,
+                  body: e.target.value
+                    .split(/\n\s*\n/)
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                };
                 onChange({ ...draft, journalEntries: next });
               }}
             />
@@ -1469,19 +2021,12 @@ export const SectionsAndSeoEditor: React.FC<{
   draft: SiteContent;
   onChange: (next: SiteContent) => void;
 }> = ({ draft, onChange }) => {
-  const toggleFlag = (key: keyof SiteContent['sectionVisibility']) => {
-    const current = draft.sectionVisibility[key];
-    if (typeof current !== 'boolean') return;
-    onChange({
-      ...draft,
-      sectionVisibility: { ...draft.sectionVisibility, [key]: !current },
-    });
-  };
-
   const booleanToggles: Array<{ key: keyof SiteContent['sectionVisibility']; label: string }> = [
     { key: 'showHeroStats', label: 'Hero Stats Strip' },
     { key: 'showMarquee', label: 'Capabilities Marquee' },
     { key: 'showChapters', label: 'Three Chapters Section' },
+    { key: 'showWorkWithMe', label: 'Work With Me Services' },
+    { key: 'showTestimonials', label: 'Testimonials Quotes' },
     { key: 'showSocialCards', label: 'Social Profile Cards' },
     { key: 'showTrainJourney', label: 'Interactive Train Window Journey' },
     { key: 'showToolkit', label: 'Systems & Toolkit Section' },
@@ -1499,12 +2044,20 @@ export const SectionsAndSeoEditor: React.FC<{
         </h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 mb-4">
           {booleanToggles.map(({ key, label }) => {
-            const on = Boolean(draft.sectionVisibility[key]);
+            const on =
+              key === 'showWorkWithMe' || key === 'showTestimonials'
+                ? draft.sectionVisibility[key] !== false
+                : Boolean(draft.sectionVisibility[key]);
             return (
               <button
                 key={key}
                 type="button"
-                onClick={() => toggleFlag(key)}
+                onClick={() =>
+                  onChange({
+                    ...draft,
+                    sectionVisibility: { ...draft.sectionVisibility, [key]: !on },
+                  })
+                }
                 className={`rounded-xl border px-3.5 py-2.5 text-left flex items-center justify-between gap-2 text-xs transition-colors ${
                   on
                     ? 'border-[var(--accent-gold)]/50 bg-[var(--accent-gold-bg)] text-[var(--ink-primary)]'
@@ -1546,6 +2099,14 @@ export const SectionsAndSeoEditor: React.FC<{
             />
           </div>
           <div>
+            <label className={labelCls}>About Page Title</label>
+            <input
+              className={inputCls}
+              value={draft.seo.aboutTitle}
+              onChange={(e) => onChange({ ...draft, seo: { ...draft.seo, aboutTitle: e.target.value } })}
+            />
+          </div>
+          <div>
             <label className={labelCls}>Work Page Title</label>
             <input
               className={inputCls}
@@ -1553,8 +2114,32 @@ export const SectionsAndSeoEditor: React.FC<{
               onChange={(e) => onChange({ ...draft, seo: { ...draft.seo, workTitle: e.target.value } })}
             />
           </div>
+          <div>
+            <label className={labelCls}>Now Page Title</label>
+            <input
+              className={inputCls}
+              value={draft.seo.nowTitle}
+              onChange={(e) => onChange({ ...draft, seo: { ...draft.seo, nowTitle: e.target.value } })}
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Notes Page Title</label>
+            <input
+              className={inputCls}
+              value={draft.seo.notesTitle || ''}
+              onChange={(e) => onChange({ ...draft, seo: { ...draft.seo, notesTitle: e.target.value } })}
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Contact Page Title</label>
+            <input
+              className={inputCls}
+              value={draft.seo.contactTitle}
+              onChange={(e) => onChange({ ...draft, seo: { ...draft.seo, contactTitle: e.target.value } })}
+            />
+          </div>
           <div className="md:col-span-2">
-            <label className={labelCls}>Meta Description</label>
+            <label className={labelCls}>Default Meta Description</label>
             <textarea
               rows={2}
               className={inputCls}
@@ -1565,13 +2150,11 @@ export const SectionsAndSeoEditor: React.FC<{
             />
           </div>
           <div>
-            <label className={labelCls}>Footer Availability Badge</label>
+            <label className={labelCls}>Open Graph Share Image</label>
             <input
               className={inputCls}
-              value={draft.footer.availabilityText}
-              onChange={(e) =>
-                onChange({ ...draft, footer: { ...draft.footer, availabilityText: e.target.value } })
-              }
+              value={draft.seo.ogImage || '/assets/og/og-portfolio.png'}
+              onChange={(e) => onChange({ ...draft, seo: { ...draft.seo, ogImage: e.target.value } })}
             />
           </div>
           <div>

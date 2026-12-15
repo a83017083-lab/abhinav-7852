@@ -43,6 +43,7 @@ export const MediaLibraryPanel: React.FC<MediaLibraryPanelProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [altInput, setAltInput] = useState('');
   const [maxWidth, setMaxWidth] = useState<number | null>(1200);
+  const [convertToWebp, setConvertToWebp] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -84,6 +85,7 @@ export const MediaLibraryPanel: React.FC<MediaLibraryPanelProps> = ({
           filename: file.name,
           alt: altInput.trim() || file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' '),
           maxWidth,
+          convertToWebp,
         },
       });
 
@@ -221,9 +223,20 @@ export const MediaLibraryPanel: React.FC<MediaLibraryPanelProps> = ({
             </button>
           </div>
         </div>
-        <p className="mt-2.5 font-mono text-[10px] text-[var(--ink-muted)]">
-          Drag & drop or browse PNG, JPEG, or WebP (max 5 MB). Images are validated, stripped of EXIF, resized server-side, and reusable across all projects.
-        </p>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <label className="inline-flex items-center gap-2 text-xs text-[var(--ink-primary)] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={convertToWebp}
+              onChange={(e) => setConvertToWebp(e.target.checked)}
+              className="accent-[var(--accent-gold)] rounded"
+            />
+            <span>Auto-convert to WebP (modern format, smaller file size)</span>
+          </label>
+          <p className="font-mono text-[10px] text-[var(--ink-muted)]">
+            PNG, JPEG, or WebP (max 5 MB) · EXIF stripped · reusable across projects
+          </p>
+        </div>
       </div>
 
       {statusMsg && (
