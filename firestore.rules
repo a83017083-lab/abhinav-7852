@@ -1,0 +1,184 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Phase 3: Global hardened primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'a83017083@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidEmail(val) {
+      return val is string && val.size() >= 5 && val.size() <= 160 && val.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
+    // Validation Blueprint: UserProfile (verbatim bounds from firebase-blueprint.json)
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && isValidEmail(data.email)
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Inquiry (verbatim bounds from firebase-blueprint.json)
+    function isValidInquiry(data) {
+      return data.keys().hasAll(['senderUid', 'name', 'email', 'subject', 'message', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'senderUid',
+          'name',
+          'email',
+          'topic',
+          'subject',
+          'message',
+          'status',
+          'aiTrack',
+          'aiImpactScore',
+          'aiReady',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.senderUid is string
+        && isValidId(data.senderUid)
+        && data.name is string
+        && data.name.size() >= 2
+        && data.name.size() <= 100
+        && isValidEmail(data.email)
+        && (!('topic' in data) || (data.topic is string && data.topic.size() <= 80))
+        && data.subject is string
+        && data.subject.size() >= 3
+        && data.subject.size() <= 140
+        && data.message is string
+        && data.message.size() >= 10
+        && data.message.size() <= 2000
+        && data.status is string
+        && data.status in ['new', 'reviewed', 'archived']
+        && (!('aiTrack' in data) || (data.aiTrack is string && data.aiTrack.size() <= 60))
+        && (!('aiImpactScore' in data) || (data.aiImpactScore is number && data.aiImpactScore >= 0 && data.aiImpactScore <= 100))
+        && (!('aiReady' in data) || (data.aiReady is bool))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Collection 1: /users/{userId} — Strictly isolated PII
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isOwner(userId);
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // Collection 2: /inquiries/{inquiryId} — Owner-scoped + Admin inbox
+    match /inquiries/{inquiryId} {
+      allow get: if isVerifiedUser()
+        && isValidId(inquiryId)
+        && (existing().senderUid == request.auth.uid || isAdmin());
+
+      allow list: if isVerifiedUser()
+        && (resource.data.senderUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(inquiryId)
+        && isValidInquiry(incoming())
+        && incoming().senderUid == request.auth.uid
+        && incoming().status == 'new'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(inquiryId)
+        && isValidInquiry(incoming())
+        && incoming().senderUid == existing().senderUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Verified Admin can update status (including overriding terminal archived state)
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          // Tier 2: Inquiry owner can refine message/subject only while status is still 'new' (non-terminal)
+          (
+            existing().senderUid == request.auth.uid &&
+            existing().status == 'new' &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['subject', 'message', 'topic', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(inquiryId)
+        && (isAdmin() || (existing().senderUid == request.auth.uid && existing().status == 'new'));
+    }
+
+    // Collection 3: /admins/{adminId} — Read-only role registry (zero client privilege escalation)
+    match /admins/{adminId} {
+      allow get: if isVerifiedUser() && isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+  }
+}

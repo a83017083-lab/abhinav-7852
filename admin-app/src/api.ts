@@ -1,0 +1,210 @@
+import type { BackendHealthStatus } from './types';
+
+export const ADMIN_SESSION_STORAGE_KEY = 'portfolio_standalone_admin_session_v1';
+const CONNECTION_SETTINGS_KEY = 'portfolio_admin_connection_urls_v1';
+
+export interface ConnectionUrlSettings {
+  apiBaseUrl: string;
+  publicSiteUrl: string;
+  adminOrigin: string;
+}
+
+function sanitizeHttpOrigin(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return trimmed;
+    }
+  } catch {
+    // invalid URL ignored
+  }
+  return '';
+}
+
+export function readConnectionSettings(): ConnectionUrlSettings {
+  try {
+    const raw = window.localStorage.getItem(CONNECTION_SETTINGS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<ConnectionUrlSettings>;
+      return {
+        apiBaseUrl: sanitizeHttpOrigin(parsed.apiBaseUrl || ''),
+        publicSiteUrl: sanitizeHttpOrigin(parsed.publicSiteUrl || ''),
+        adminOrigin: sanitizeHttpOrigin(parsed.adminOrigin || ''),
+      };
+    }
+  } catch {
+    // ignore storage read errors
+  }
+  return {
+    apiBaseUrl: sanitizeHttpOrigin(import.meta.env.VITE_API_BASE_URL || ''),
+    publicSiteUrl: sanitizeHttpOrigin(import.meta.env.VITE_PUBLIC_SITE_URL || ''),
+    adminOrigin: typeof window !== 'undefined' ? window.location.origin : '',
+  };
+}
+
+export function saveConnectionSettings(next: ConnectionUrlSettings): ConnectionUrlSettings {
+  const clean: ConnectionUrlSettings = {
+    apiBaseUrl: sanitizeHttpOrigin(next.apiBaseUrl),
+    publicSiteUrl: sanitizeHttpOrigin(next.publicSiteUrl),
+    adminOrigin: sanitizeHttpOrigin(next.adminOrigin),
+  };
+  try {
+    window.localStorage.setItem(CONNECTION_SETTINGS_KEY, JSON.stringify(clean));
+  } catch {
+    // ignore storage write errors
+  }
+  return clean;
+}
+
+export function resetConnectionSettings(): void {
+  try {
+    window.localStorage.removeItem(CONNECTION_SETTINGS_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function getApiBaseUrl(): string {
+  if (typeof window !== 'undefined') {
+    const saved = readConnectionSettings().apiBaseUrl;
+    if (saved) return saved;
+  }
+  const configured = sanitizeHttpOrigin(import.meta.env.VITE_API_BASE_URL || '');
+  if (configured) return configured;
+  // In local standalone dev (port 3001), default to shared backend on port 3000
+  if (
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') &&
+    window.location.port === '3001'
+  ) {
+    return `${window.location.protocol}//${window.location.hostname}:3000`;
+  }
+  return '';
+}
+
+export function getPublicSiteUrl(): string {
+  if (typeof window !== 'undefined') {
+    const saved = readConnectionSettings().publicSiteUrl;
+    if (saved) return saved;
+  }
+  const configured = sanitizeHttpOrigin(import.meta.env.VITE_PUBLIC_SITE_URL || '');
+  if (configured) return configured;
+  return getApiBaseUrl() || '/';
+}
+
+export function resolveBackendAssetUrl(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('data:')) return trimmed;
+  const base = getApiBaseUrl();
+  if (!base) return trimmed;
+  return `${base}${trimmed.startsWith('/') ? trimmed : `/${trimmed}`}`;
+}
+
+export interface StoredAdminSession {
+  token: string;
+  username: string;
+  expiresAt: number;
+}
+
+export function readStoredSession(): StoredAdminSession | null {
+  try {
+    const raw = window.sessionStorage.getItem(ADMIN_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredAdminSession;
+    if (!parsed?.token || !parsed.expiresAt || parsed.expiresAt <= Date.now()) {
+      window.sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredSession(session: StoredAdminSession): void {
+  try {
+    window.sessionStorage.setItem(ADMIN_SESSION_STORAGE_KEY, JSON.stringify(session));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearStoredSession(): void {
+  try {
+    window.sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export async function checkBackendHealth(): Promise<BackendHealthStatus> {
+  const base = getApiBaseUrl();
+  const started = performance.now();
+  try {
+    const res = await fetch(`${base}/api/health`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!res.ok) return { reachable: false };
+    const data = (await res.json()) as {
+      ok?: boolean;
+      timestamp?: string;
+      publishedProjectsCount?: number;
+    };
+    return {
+      reachable: Boolean(data.ok),
+      timestamp: data.timestamp,
+      publishedProjectsCount: data.publishedProjectsCount,
+      latencyMs: Math.round(performance.now() - started),
+    };
+  } catch {
+    return { reachable: false };
+  }
+}
+
+export async function adminApiFetch<T>(
+  path: string,
+  options: {
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+    token?: string | null;
+    body?: unknown;
+  } = {}
+): Promise<T> {
+  const base = getApiBaseUrl();
+  const apiKey = (import.meta.env.VITE_ADMIN_API_KEY || '').trim();
+  const headers: Record<string, string> = {};
+
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (options.token) {
+    headers.Authorization = `Bearer ${options.token}`;
+  }
+  if (apiKey) {
+    headers['X-Admin-App-Key'] = apiKey;
+  }
+
+  const res = await fetch(`${base}${path}`, {
+    method: options.method ?? 'GET',
+    headers,
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    cache: 'no-store',
+  });
+
+  const data = (await res.json().catch(() => ({}))) as { error?: string; retryAfterSec?: number; lockedOut?: boolean };
+  if (!res.ok) {
+    const err = new Error(data.error || `Request failed (HTTP ${res.status})`) as Error & {
+      status?: number;
+      retryAfterSec?: number;
+      lockedOut?: boolean;
+    };
+    err.status = res.status;
+    err.retryAfterSec = data.retryAfterSec;
+    err.lockedOut = data.lockedOut;
+    throw err;
+  }
+  return data as T;
+}
