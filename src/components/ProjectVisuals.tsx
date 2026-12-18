@@ -224,11 +224,15 @@ export const ProjectCardPreview: React.FC<ProjectCardPreviewProps> = ({
 
 interface CaseStudyDiagramsProps {
   project: ProjectItem;
+  showWorkflowAlongsideArchitecture?: boolean;
 }
 
 type DiagramTab = 'architecture' | 'workflow' | 'dataflow' | 'roadmap';
 
-export const CaseStudyDiagrams: React.FC<CaseStudyDiagramsProps> = ({ project }) => {
+export const CaseStudyDiagrams: React.FC<CaseStudyDiagramsProps> = ({
+  project,
+  showWorkflowAlongsideArchitecture = false,
+}) => {
   const [activeTab, setActiveTab] = useState<DiagramTab>('architecture');
   const [selectedNodeId, setSelectedNodeId] = useState<string>(
     project.architectureNodes[0]?.id ?? ''
@@ -405,7 +409,7 @@ export const CaseStudyDiagrams: React.FC<CaseStudyDiagramsProps> = ({ project })
                         fill="#FFFFFF"
                         fontSize="12.5"
                         fontWeight="500"
-                        fontFamily="Inter, sans-serif"
+                        fontFamily="'Plus Jakarta Sans', 'DM Sans', sans-serif"
                       >
                         {node.label}
                       </text>
@@ -427,6 +431,49 @@ export const CaseStudyDiagrams: React.FC<CaseStudyDiagramsProps> = ({ project })
           )}
         </div>
       )}
+
+      {activeTab === 'architecture' &&
+        showWorkflowAlongsideArchitecture &&
+        project.workflowSteps &&
+        project.workflowSteps.length > 0 && (
+          <div
+            data-testid="case-study-workflow-diagram"
+            className="rounded-xl border border-white/10 bg-[#09090B] p-5 sm:p-6"
+          >
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-[11px] tracking-wider text-[#FFE38A] uppercase">
+                Execution Workflow Pipeline
+              </span>
+              <span className="font-mono text-[11px] text-[#A1A1AA]">
+                {project.workflowSteps.length} sequential stages
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {project.workflowSteps.map((wf, idx) => (
+                <div
+                  key={wf.step}
+                  className="flex flex-col justify-between rounded-xl border border-white/10 bg-black p-4"
+                >
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-xs text-[#FFE38A] tabular-nums">
+                        {wf.step}
+                      </span>
+                      {idx < project.workflowSteps.length - 1 && (
+                        <ArrowRight
+                          className="hidden h-3.5 w-3.5 text-white/40 lg:block"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+                    <h4 className="mt-2 text-sm font-medium text-white">{wf.title}</h4>
+                    <p className="mt-1 text-xs leading-relaxed text-[#A1A1AA]">{wf.detail}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
       {activeTab === 'workflow' && (
         <div className="grid grid-cols-1 gap-4 rounded-xl border border-white/10 bg-[#09090B] p-5 sm:grid-cols-2 lg:grid-cols-4 sm:p-6">

@@ -46,11 +46,13 @@ import {
   type ContactFormValues,
 } from './utils/portfolioLogic';
 import type { ClientEstimateBreakdown } from './utils/clientEstimator';
+import { getFeaturedProjects } from './utils/projectModalLogic';
 import { LoadingScreen } from './components/LoadingScreen';
 import { Navbar } from './components/Navbar';
 import { S3AiLogo, VectoraLogo, ZapLinkLogo } from './components/BrandMarks';
 import { ZapLinkLiveFrame } from './components/ProjectVisuals';
-import { ProjectDrawer } from './components/ProjectDrawer';
+import { FeaturedProjectsSection } from './components/FeaturedProjectsSection';
+import { ProjectDetailModal } from './components/ProjectDetailModal';
 import { ProjectCoverflowSlider } from './components/ProjectCoverflowSlider';
 import { InteractiveSkylineFooter } from './components/InteractiveSkylineFooter';
 import { TrainWindowJourney } from './components/TrainWindowJourney';
@@ -419,6 +421,11 @@ export default function App() {
     const filtered = filterProjects(siteContent.projects, 'All', activeSkillFilter);
     return filtered.length > 0 ? filtered : siteContent.projects;
   }, [activeSkillFilter, siteContent.projects]);
+
+  const featuredProjects = useMemo(
+    () => getFeaturedProjects(siteContent.projects, 3),
+    [siteContent.projects]
+  );
 
   const featuredZapLink = siteContent.projects.find((p) => p.id === 'zaplink');
 
@@ -926,6 +933,13 @@ export default function App() {
                   </div>
                   </ScrollParallax>
                 </section>}
+
+                {/* FEATURED PROJECTS — Clickable Case Study Cards Opening ProjectDetailModal */}
+                <FeaturedProjectsSection
+                  projects={featuredProjects}
+                  onSelectProject={(project) => setActiveProject(project)}
+                  onViewAllWork={() => navigateToPage('work')}
+                />
 
                 {/* WORK WITH ME — Fixed-Scope Services, Deliverables, Starting Prices & Live Availability */}
                 {siteContent.sectionVisibility.showWorkWithMe !== false && (
@@ -2037,8 +2051,8 @@ export default function App() {
           siteContent={siteContent}
         />
 
-        {/* Animated On-Page Case Study Drawer */}
-        <ProjectDrawer project={activeProject} onClose={() => setActiveProject(null)} />
+        {/* Reusable Full-Detail Project Modal */}
+        <ProjectDetailModal project={activeProject} onClose={() => setActiveProject(null)} />
       </div>
     </MotionConfig>
   );
