@@ -133,7 +133,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       setSetupData(data);
       setSetupStep('authenticator');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not initialize Admin Vault.');
+      setError(err instanceof Error ? err.message : 'Could not initialize Studio Console.');
     } finally {
       setSubmitting(false);
     }
@@ -247,10 +247,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           </div>
           <div>
             <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--accent-gold)]">
-              Standalone Admin App
+              Abhinav Studio Console
             </p>
             <p className="text-xs text-[var(--ink-muted)]">
-              Isolated from public portfolio bundle
+              Private CMS &amp; Operations Suite
             </p>
           </div>
         </div>
@@ -437,7 +437,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               </p>
               <h1 className="font-serif-editorial text-2xl sm:text-3xl leading-tight text-[var(--ink-primary)]">
                 {setupRequired ? 'Initialize' : 'Sign in to'}{' '}
-                <span className="italic text-[var(--accent-gold)]">Admin Vault.</span>
+                <span className="italic text-[var(--accent-gold)]">Studio Console.</span>
               </h1>
             </div>
           </div>
@@ -693,7 +693,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[var(--accent-gold)] text-[#141418] px-6 py-3 text-sm font-semibold hover:opacity-90 disabled:opacity-50"
               >
                 <KeyRound className="w-4 h-4" />
-                {submitting ? 'Verifying 2FA...' : 'Unlock Admin Panel'}
+                {submitting ? 'Verifying 2FA...' : 'Unlock Studio Console'}
               </button>
 
               <div className="flex items-center justify-between pt-1 text-xs">

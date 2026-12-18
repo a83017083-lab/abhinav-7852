@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { AnimatePresence } from 'framer-motion';
 import {
   ArrowRight,
   CheckCircle2,
@@ -7,6 +8,7 @@ import {
   ExternalLink,
   GitBranch,
   Layers,
+  Maximize2,
   RotateCw,
 } from 'lucide-react';
 import {
@@ -14,6 +16,7 @@ import {
   type ProjectItem,
 } from '../data/portfolio';
 import { ZapLinkLogo } from './BrandMarks';
+import { ArchitectureDiagramModal } from './ArchitectureDiagramModal';
 
 const ZAPLINK_LIVE_URL = 'https://zaplink-lemon.vercel.app/';
 
@@ -230,6 +233,24 @@ export const CaseStudyDiagrams: React.FC<CaseStudyDiagramsProps> = ({ project })
   const [selectedNodeId, setSelectedNodeId] = useState<string>(
     project.architectureNodes[0]?.id ?? ''
   );
+  const [isFullscreenOpen, setIsFullscreenOpen] = useState<boolean>(false);
+  const [modalInitialNodeId, setModalInitialNodeId] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    setSelectedNodeId(project.architectureNodes[0]?.id ?? '');
+    setModalInitialNodeId(project.architectureNodes[0]?.id);
+    setIsFullscreenOpen(false);
+  }, [project.id, project.architectureNodes]);
+
+  const openFullscreenArchitecture = (nodeId?: string) => {
+    if (nodeId) {
+      setSelectedNodeId(nodeId);
+      setModalInitialNodeId(nodeId);
+    } else {
+      setModalInitialNodeId(selectedNodeId || project.architectureNodes[0]?.id);
+    }
+    setIsFullscreenOpen(true);
+  };
 
   const selectedNode =
     project.architectureNodes.find((n) => n.id === selectedNodeId) ??
@@ -272,10 +293,42 @@ export const CaseStudyDiagrams: React.FC<CaseStudyDiagramsProps> = ({ project })
             );
           })}
         </div>
+
+        {activeTab === 'architecture' && (
+          <button
+            type="button"
+            onClick={() => openFullscreenArchitecture()}
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#FFE38A]/45 bg-[#FFE38A]/10 px-3.5 text-xs font-medium text-[#FFE38A] whitespace-nowrap transition-colors hover:bg-[#FFE38A] hover:text-[#1C1D20]"
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
+            <span>Expand Full-Screen</span>
+          </button>
+        )}
       </div>
 
       {activeTab === 'architecture' && (
-        <div className="rounded-xl border border-white/10 bg-[#09090B] p-5 sm:p-6">
+        <div
+          data-testid="case-study-architecture-card"
+          onClick={() => openFullscreenArchitecture()}
+          onKeyDown={(e) => {
+            if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault();
+              openFullscreenArchitecture();
+            }
+          }}
+          role="button"
+          tabIndex={0}
+          aria-label={`Open full-screen interactive architecture diagram for ${project.title}`}
+          className="group cursor-pointer rounded-xl border border-white/10 bg-[#09090B] p-5 transition-colors hover:border-[#FFE38A]/45 sm:p-6"
+        >
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#A1A1AA]">
+            <span>Click any node or diagram area to explore full screen</span>
+            <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-[#FFE38A] opacity-85 transition-opacity group-hover:opacity-100">
+              <Maximize2 className="h-3 w-3" />
+              <span>Zoom &amp; Pan</span>
+            </span>
+          </div>
+
           <div className="overflow-x-auto pb-2">
             <svg
               viewBox={`0 0 ${Math.max(project.architectureNodes.length * 190, 720)} 140`}
@@ -309,17 +362,21 @@ export const CaseStudyDiagrams: React.FC<CaseStudyDiagramsProps> = ({ project })
                     )}
 
                     <g
-                      onClick={() => setSelectedNodeId(node.id)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openFullscreenArchitecture(node.id);
+                      }}
                       className="cursor-pointer"
                       role="button"
                       tabIndex={0}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          setSelectedNodeId(node.id);
+                          e.stopPropagation();
+                          openFullscreenArchitecture(node.id);
                         }
                       }}
-                      aria-label={`Inspect ${node.label}`}
+                      aria-label={`Open ${node.label} in full-screen architecture diagram`}
                     >
                       <rect
                         x={x}
@@ -439,6 +496,16 @@ export const CaseStudyDiagrams: React.FC<CaseStudyDiagramsProps> = ({ project })
           </ol>
         </div>
       )}
+
+      <AnimatePresence>
+        {isFullscreenOpen && (
+          <ArchitectureDiagramModal
+            project={project}
+            initialNodeId={modalInitialNodeId}
+            onClose={() => setIsFullscreenOpen(false)}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 };

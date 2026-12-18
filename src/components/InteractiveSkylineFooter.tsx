@@ -53,7 +53,7 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
   const [cursorSvgX, setCursorSvgX] = useState<number | null>(null);
   const skylineRef = useRef<HTMLDivElement | null>(null);
 
-  const brandMark = siteContent?.profile.brandMark || 'Abhinav';
+  const brandMark = siteContent?.profile.brandMark || 'Abhinav Studio';
   const email = siteContent?.profile.email || PERSONAL_PROFILE.email;
   const portraitUrl = resolveMediaUrl(siteContent?.profile.portraitUrl || PERSONAL_PROFILE.portraitUrl);
   const socialLinks = siteContent?.profile.socialLinks || PERSONAL_PROFILE.socialLinks;
@@ -63,7 +63,7 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
     '2 slots open for January';
   const farewellHeading = siteContent?.footer.farewellHeading || 'See you';
   const farewellAccent = siteContent?.footer.farewellAccent || 'around.';
-  const copyrightText = siteContent?.footer.copyrightText || 'Abhinav Kumar · Built with precision';
+  const copyrightText = siteContent?.footer.copyrightText || 'Abhinav Kumar Studio · Built with precision';
   const skylineBannerText =
     siteContent?.footer.skylineBannerText || "OPEN FOR NEW BUILDS ✦ LET'S TALK";
 

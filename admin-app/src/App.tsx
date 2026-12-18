@@ -304,10 +304,10 @@ export default function App() {
       <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 backdrop-blur-xl">
         <div className="p-5 border-b border-[var(--border-subtle)]">
           <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--accent-gold)]">
-            Standalone Admin
+            Abhinav Studio Console
           </p>
           <h1 className="font-serif-editorial text-2xl text-[var(--ink-primary)] mt-0.5">
-            Portfolio <span className="italic text-[var(--accent-gold)]">Vault.</span>
+            Studio <span className="italic text-[var(--accent-gold)]">Console.</span>
           </h1>
           <p className="text-[11px] text-[var(--ink-muted)] mt-1 truncate">
             Signed in as {session.username}
@@ -367,7 +367,7 @@ export default function App() {
           <div className="w-72 max-w-[85vw] bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] flex flex-col">
             <div className="p-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <span className="font-serif-editorial text-2xl text-[var(--ink-primary)]">
-                Admin <span className="italic text-[var(--accent-gold)]">Vault.</span>
+                Studio <span className="italic text-[var(--accent-gold)]">Console.</span>
               </span>
               <button
                 type="button"

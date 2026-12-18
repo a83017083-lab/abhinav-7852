@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated user profile with isolated PII accessible only to the owner or portfolio admin.",
+      "description": "Authenticated user profile with isolated PII and compact aggregate counters strictly accessible only to the owning user.",
       "type": "object",
       "properties": {
         "uid": {
@@ -23,12 +23,30 @@
           "format": "email",
           "minLength": 5,
           "maxLength": 160,
-          "description": "Verified email address."
+          "description": "Verified email address matching request.auth.token.email."
         },
         "photoURL": {
           "type": "string",
           "maxLength": 500,
           "description": "Optional profile avatar URL."
+        },
+        "inquiryCount": {
+          "type": "number",
+          "description": "Optional non-negative integer count of active cloud inquiries owned by this user (0-10000), updated atomically in batches."
+        },
+        "lastInquiryAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp of the user's most recent cloud inquiry submission."
+        },
+        "estimateCount": {
+          "type": "number",
+          "description": "Optional non-negative integer count of saved client project estimates owned by this user (0-10000), updated atomically in batches."
+        },
+        "lastEstimateAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp of the user's most recent saved client estimate."
         },
         "createdAt": {
           "type": "string",
@@ -43,9 +61,84 @@
       },
       "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
     },
+    "ClientEstimate": {
+      "title": "ClientEstimate",
+      "description": "Saved client project scope, cost estimate, and milestone breakdown owned strictly by the authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owning user matching parent {userId}."
+        },
+        "clientLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Short label or project name for this estimate."
+        },
+        "trackId": {
+          "type": "string",
+          "enum": ["whatsapp_voice_agent", "workflow_automation", "custom_ai_web_app"],
+          "description": "Selected solution track identifier."
+        },
+        "addonIds": {
+          "type": "array",
+          "description": "Bounded list (max 8) of selected module IDs."
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["INR", "USD"],
+          "description": "Estimate currency code."
+        },
+        "totalCost": {
+          "type": "number",
+          "description": "Calculated project cost (1 to 10000000)."
+        },
+        "weeklyManualHours": {
+          "type": "number",
+          "description": "Estimated weekly manual hours saved baseline (1 to 168)."
+        },
+        "rushDelivery": {
+          "type": "boolean",
+          "description": "Whether priority turnaround multiplier was applied."
+        },
+        "timelineLabel": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "description": "Estimated turnaround window string."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of estimate creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last estimate update."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "clientLabel",
+        "trackId",
+        "addonIds",
+        "currency",
+        "totalCost",
+        "weeklyManualHours",
+        "rushDelivery",
+        "timelineLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "Inquiry": {
       "title": "Inquiry",
-      "description": "Project inquiry or collaboration brief submitted by a verified signed-in visitor.",
+      "description": "Project inquiry brief strictly readable and writable only by the owning user (senderUid == request.auth.uid).",
       "type": "object",
       "properties": {
         "senderUid": {
@@ -89,7 +182,7 @@
         "status": {
           "type": "string",
           "enum": ["new", "reviewed", "archived"],
-          "description": "Workflow review status managed by portfolio admin."
+          "description": "Inquiry workflow status (created as 'new')."
         },
         "aiTrack": {
           "type": "string",
@@ -125,40 +218,20 @@
         "createdAt",
         "updatedAt"
       ]
-    },
-    "AdminRole": {
-      "title": "AdminRole",
-      "description": "Server-managed administrator grant document keyed by UID.",
-      "type": "object",
-      "properties": {
-        "email": {
-          "type": "string",
-          "format": "email",
-          "minLength": 5,
-          "maxLength": 160,
-          "description": "Verified administrator email."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of admin grant."
-        }
-      },
-      "required": ["email", "createdAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private user profiles isolated to the owner and portfolio admin."
+      "description": "Private user profiles and compact counters strictly isolated to the owning user only."
+    },
+    "/users/{userId}/estimates/{estimateId}": {
+      "schema": { "$ref": "#/entities/ClientEstimate" },
+      "description": "Owner-isolated subcollection of saved client scope and cost estimates."
     },
     "/inquiries/{inquiryId}": {
       "schema": { "$ref": "#/entities/Inquiry" },
-      "description": "Cloud-persisted project inquiries with owner-scoped reads and admin inbox management."
-    },
-    "/admins/{adminId}": {
-      "schema": { "$ref": "#/entities/AdminRole" },
-      "description": "Read-only admin registry documents preventing client privilege escalation."
+      "description": "Strict owner-only project inquiries scoped by senderUid."
     }
   }
 }

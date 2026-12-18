@@ -17,6 +17,8 @@ import {
   type ProjectItem,
 } from '../data/portfolio';
 import { EASE_SMOOTH, Reveal, RevealLine, SpotlightCard } from './MotionPrimitives';
+import { ClientEstimatorSection } from './ClientEstimatorSection';
+import type { ClientEstimateBreakdown } from '../utils/clientEstimator';
 
 interface BlueprintStage {
   id: string;
@@ -178,6 +180,7 @@ const SYSTEM_BLUEPRINTS: SystemBlueprint[] = [
 interface SystemsAndNotesSectionProps {
   onSelectProject: (project: ProjectItem) => void;
   onOpenNote?: (slug: string) => void;
+  onApplyEstimate?: (estimate: ClientEstimateBreakdown) => void;
   projects?: ProjectItem[];
   journalEntries?: JournalEntry[];
   showBlueprints?: boolean;
@@ -187,6 +190,7 @@ interface SystemsAndNotesSectionProps {
 export const SystemsAndNotesSection: React.FC<SystemsAndNotesSectionProps> = ({
   onSelectProject,
   onOpenNote,
+  onApplyEstimate,
   projects,
   journalEntries,
   showBlueprints = true,
@@ -405,7 +409,12 @@ export const SystemsAndNotesSection: React.FC<SystemsAndNotesSectionProps> = ({
       </div>}
 
       {/* =================================================================
-          PART 2: BUILDER'S FIELD NOTES ("Notes from building.")
+          PART 2: CLIENT PROJECT SCOPE & COST ESTIMATOR
+      ================================================================== */}
+      {onApplyEstimate && <ClientEstimatorSection onApplyEstimate={onApplyEstimate} />}
+
+      {/* =================================================================
+          PART 3: BUILDER'S FIELD NOTES ("Notes from building.")
       ================================================================== */}
       {showFieldNotes && <div data-testid="builder-notes">
         <div className="mx-auto max-w-2xl text-center">

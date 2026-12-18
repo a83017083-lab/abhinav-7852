@@ -5,6 +5,7 @@ import {
   type SocialProfileCardItem,
 } from '../data/portfolio';
 import { resolvePublicApiUrl } from '../utils/publicApi';
+import { CountUpStat, EyebrowReveal, Reveal, RevealLine, SlotRollText } from './MotionPrimitives';
 
 interface LiveGithubStats {
   publicRepos: number;
@@ -108,20 +109,25 @@ export const SocialProfileCards: React.FC<SocialProfileCardsProps> = ({
       className="mx-auto max-w-[1160px] px-5 pt-6 pb-20 sm:px-8 sm:pt-8 sm:pb-28"
     >
       <div className="mx-auto max-w-2xl text-center">
-        <p className="font-mono text-[11px] tracking-[0.2em] text-[var(--accent)] uppercase">
-          Find me online
-        </p>
+        <EyebrowReveal>
+          <p className="font-mono text-[11px] text-[var(--accent)] uppercase">
+            Find me online
+          </p>
+        </EyebrowReveal>
         <h2
           id="social-profiles-heading"
           className="font-serif-editorial mt-3 text-4xl leading-[1.05] text-[var(--ink)] sm:text-6xl"
         >
-          Follow <em className="italic text-[var(--accent)]">the build.</em>
+          <RevealLine delay={0.08}>
+            Follow <em className="italic text-[var(--accent)]">the build.</em>
+          </RevealLine>
         </h2>
       </div>
 
       <ul className="mt-11 grid grid-cols-1 gap-5 md:grid-cols-3">
-        {cards.map((card) => (
+        {cards.map((card, cardIdx) => (
           <li key={card.id} data-testid={`social-card-${card.id}`}>
+            <Reveal delay={cardIdx * 0.08} y={20} className="h-full">
             <a
               href={card.url}
               target="_blank"
@@ -169,7 +175,11 @@ export const SocialProfileCards: React.FC<SocialProfileCardsProps> = ({
                   {card.metrics.map((metric) => (
                     <div key={metric.label} className="min-w-0">
                       <p className="font-serif-editorial text-2xl leading-[1.15] tabular-nums text-[var(--ink)] sm:text-[32px]">
-                        {metric.value}
+                        {/^\d+$/.test(metric.value) ? (
+                          <CountUpStat value={metric.value} durationMs={850} />
+                        ) : (
+                          metric.value
+                        )}
                       </p>
                       <p className="mt-2 font-mono text-[10px] tracking-[0.14em] text-[var(--muted)] uppercase">
                         {metric.label}
@@ -181,10 +191,11 @@ export const SocialProfileCards: React.FC<SocialProfileCardsProps> = ({
 
               {/* Footer Divider + External CTA */}
               <div className="mt-7 flex items-center justify-between border-t border-[var(--border)] pt-4 text-xs font-medium text-[var(--muted)] transition-colors group-hover:text-[var(--ink)]">
-                <span>{card.ctaLabel}</span>
+                <SlotRollText>{card.ctaLabel}</SlotRollText>
                 <ArrowUpRight className="h-3.5 w-3.5 text-[var(--muted)] transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--accent)]" />
               </div>
             </a>
+            </Reveal>
           </li>
         ))}
       </ul>

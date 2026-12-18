@@ -50,12 +50,12 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({ onComplete }) => {
       initial={{ opacity: 1 }}
       exit={{ opacity: 0, transition: { duration: 0.85, ease: [0.22, 1, 0.36, 1] } }}
       className="fixed inset-0 z-[9999] flex flex-col justify-between bg-[#000000] p-8 text-[#F2F4F1] md:p-12"
-      aria-label="Loading Abhinav Kumar portfolio"
+      aria-label="Loading Abhinav Kumar Studio"
     >
       <div className="flex items-center justify-between text-xs text-[#8D9197]">
         <span className="font-medium text-[#F2F4F1]">Abhinav Kumar</span>
         <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#FFE38A]">
-          Portfolio
+          AI Systems Studio
         </span>
       </div>
 

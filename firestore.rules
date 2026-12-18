@@ -7,7 +7,7 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Phase 3: Global hardened primitives
+    // Phase 3: Global hardened primitives (strict owner-only; zero cross-user bypasses)
     function incoming() {
       return request.resource.data;
     }
@@ -32,17 +32,6 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isBootstrappedAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'a83017083@gmail.com';
-    }
-
-    function isAdmin() {
-      return isBootstrappedAdmin() || (
-        isVerifiedUser() &&
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
-    }
-
     function isValidEmail(val) {
       return val is string && val.size() >= 5 && val.size() <= 160 && val.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
     }
@@ -50,7 +39,18 @@ service cloud.firestore {
     // Validation Blueprint: UserProfile (verbatim bounds from firebase-blueprint.json)
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'photoURL',
+          'inquiryCount',
+          'lastInquiryAt',
+          'estimateCount',
+          'lastEstimateAt',
+          'createdAt',
+          'updatedAt'
+        ])
         && data.uid is string
         && isValidId(data.uid)
         && data.uid == userId
@@ -59,6 +59,65 @@ service cloud.firestore {
         && data.displayName.size() <= 100
         && isValidEmail(data.email)
         && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && (!('inquiryCount' in data) || (data.inquiryCount is int && data.inquiryCount >= 0 && data.inquiryCount <= 10000))
+        && (!('lastInquiryAt' in data) || (data.lastInquiryAt is timestamp))
+        && (!('estimateCount' in data) || (data.estimateCount is int && data.estimateCount >= 0 && data.estimateCount <= 10000))
+        && (!('lastEstimateAt' in data) || (data.lastEstimateAt is timestamp))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: ClientEstimate (verbatim bounds from firebase-blueprint.json)
+    function isValidClientEstimate(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'clientLabel',
+          'trackId',
+          'addonIds',
+          'currency',
+          'totalCost',
+          'weeklyManualHours',
+          'rushDelivery',
+          'timelineLabel',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'clientLabel',
+          'trackId',
+          'addonIds',
+          'currency',
+          'totalCost',
+          'weeklyManualHours',
+          'rushDelivery',
+          'timelineLabel',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerUid is string
+        && isValidId(data.ownerUid)
+        && data.ownerUid == userId
+        && data.clientLabel is string
+        && data.clientLabel.size() >= 1
+        && data.clientLabel.size() <= 100
+        && data.trackId is string
+        && data.trackId in ['whatsapp_voice_agent', 'workflow_automation', 'custom_ai_web_app']
+        && data.addonIds is list
+        && data.addonIds.size() <= 8
+        && (data.addonIds.size() == 0 || (data.addonIds[0] is string && data.addonIds[0].size() <= 60))
+        && data.currency is string
+        && data.currency in ['INR', 'USD']
+        && data.totalCost is number
+        && data.totalCost >= 1
+        && data.totalCost <= 10000000
+        && data.weeklyManualHours is number
+        && data.weeklyManualHours >= 1
+        && data.weeklyManualHours <= 168
+        && data.rushDelivery is bool
+        && data.timelineLabel is string
+        && data.timelineLabel.size() >= 3
+        && data.timelineLabel.size() <= 40
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -102,44 +161,131 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // Collection 1: /users/{userId} — Strictly isolated PII
+    // Collection 1: /users/{userId} — Strict Owner-Only PII & Compact Activity Counters
     match /users/{userId} {
-      allow get: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
 
-      allow create: if isVerifiedUser()
+      allow create: if isOwner(userId)
         && isValidId(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && isOwner(userId);
+        && (!('inquiryCount' in incoming()) || incoming().inquiryCount <= 1)
+        && (!('estimateCount' in incoming()) || incoming().estimateCount <= 1)
+        && (!('lastInquiryAt' in incoming()) || incoming().lastInquiryAt == request.time)
+        && (!('lastEstimateAt' in incoming()) || incoming().lastEstimateAt == request.time);
 
-      allow update: if isVerifiedUser()
+      allow update: if isOwner(userId)
         && isValidId(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin() ||
+          // Action 1: Owner profile sync (name, verified email, avatar)
           (
-            isOwner(userId) &&
+            incoming().email == request.auth.token.email &&
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt'])
+          ) ||
+          // Action 2: Atomic batch inquiry submission counter increment (+1)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['inquiryCount', 'lastInquiryAt', 'updatedAt']) &&
+            ('inquiryCount' in incoming()) &&
+            ('lastInquiryAt' in incoming()) &&
+            incoming().lastInquiryAt == request.time &&
+            (
+              !('inquiryCount' in existing())
+                ? incoming().inquiryCount == 1
+                : incoming().inquiryCount == existing().inquiryCount + 1
+            )
+          ) ||
+          // Action 3: Atomic batch inquiry deletion counter decrement (-1)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['inquiryCount', 'updatedAt']) &&
+            ('inquiryCount' in incoming()) &&
+            ('inquiryCount' in existing()) &&
+            existing().inquiryCount > 0 &&
+            incoming().inquiryCount == existing().inquiryCount - 1
+          ) ||
+          // Action 4: Atomic batch estimate save counter increment (+1)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['estimateCount', 'lastEstimateAt', 'updatedAt']) &&
+            ('estimateCount' in incoming()) &&
+            ('lastEstimateAt' in incoming()) &&
+            incoming().lastEstimateAt == request.time &&
+            (
+              !('estimateCount' in existing())
+                ? incoming().estimateCount == 1
+                : incoming().estimateCount == existing().estimateCount + 1
+            )
+          ) ||
+          // Action 5: Atomic batch estimate deletion counter decrement (-1)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['estimateCount', 'updatedAt']) &&
+            ('estimateCount' in incoming()) &&
+            ('estimateCount' in existing()) &&
+            existing().estimateCount > 0 &&
+            incoming().estimateCount == existing().estimateCount - 1
           )
         );
 
-      allow delete: if isAdmin() && isValidId(userId);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Subcollection 1A: /users/{userId}/estimates/{estimateId} — Owner-Only Saved Project Estimates
+      match /estimates/{estimateId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(estimateId);
+
+        allow list: if isOwner(userId)
+          && isValidId(userId)
+          && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(estimateId)
+          && isValidClientEstimate(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(estimateId)
+          && isValidClientEstimate(incoming(), userId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'clientLabel',
+            'trackId',
+            'addonIds',
+            'currency',
+            'totalCost',
+            'weeklyManualHours',
+            'rushDelivery',
+            'timelineLabel',
+            'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(estimateId)
+          && resource != null
+          && existing().ownerUid == request.auth.uid;
+      }
     }
 
-    // Collection 2: /inquiries/{inquiryId} — Owner-scoped + Admin inbox
+    // Collection 2: /inquiries/{inquiryId} — Strict Owner-Only Read & Write Isolation
     match /inquiries/{inquiryId} {
       allow get: if isVerifiedUser()
         && isValidId(inquiryId)
-        && (existing().senderUid == request.auth.uid || isAdmin());
+        && resource != null
+        && resource.data.senderUid == request.auth.uid;
 
       allow list: if isVerifiedUser()
-        && (resource.data.senderUid == request.auth.uid || isAdmin());
+        && resource.data.senderUid == request.auth.uid;
 
       allow create: if isVerifiedUser()
         && isValidId(inquiryId)
@@ -147,7 +293,8 @@ service cloud.firestore {
         && incoming().senderUid == request.auth.uid
         && incoming().status == 'new'
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid));
 
       allow update: if isVerifiedUser()
         && isValidId(inquiryId)
@@ -155,30 +302,16 @@ service cloud.firestore {
         && incoming().senderUid == existing().senderUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && (
-          // Tier 1: Verified Admin can update status (including overriding terminal archived state)
-          (
-            isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-          ) ||
-          // Tier 2: Inquiry owner can refine message/subject only while status is still 'new' (non-terminal)
-          (
-            existing().senderUid == request.auth.uid &&
-            existing().status == 'new' &&
-            incoming().status == existing().status &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['subject', 'message', 'topic', 'updatedAt'])
-          )
-        );
+        && existing().senderUid == request.auth.uid
+        && existing().status == 'new'
+        && incoming().status == existing().status
+        && incoming().diff(existing()).affectedKeys().hasOnly(['subject', 'message', 'topic', 'updatedAt']);
 
       allow delete: if isVerifiedUser()
         && isValidId(inquiryId)
-        && (isAdmin() || (existing().senderUid == request.auth.uid && existing().status == 'new'));
-    }
-
-    // Collection 3: /admins/{adminId} — Read-only role registry (zero client privilege escalation)
-    match /admins/{adminId} {
-      allow get: if isVerifiedUser() && isValidId(adminId) && (isOwner(adminId) || isAdmin());
-      allow list, create, update, delete: if false;
+        && resource != null
+        && existing().senderUid == request.auth.uid
+        && existing().status == 'new';
     }
   }
 }

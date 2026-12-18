@@ -158,6 +158,9 @@ function mergeWithDefaults(candidate: Partial<SiteContent>): SiteContent {
   if (mergedProfile.resumeUrl === '/assets/Abhinav-Kumar-Resume-PLACEHOLDER.pdf') {
     mergedProfile.resumeUrl = base.profile.resumeUrl;
   }
+  if (mergedProfile.bookingUrl === 'https://cal.com/abhinav-kumar-placeholder') {
+    mergedProfile.bookingUrl = '';
+  }
   mergedProfile.socialLinks = (
     Array.isArray(mergedProfile.socialLinks) ? mergedProfile.socialLinks : base.profile.socialLinks
   ).map((link) => {
@@ -168,14 +171,21 @@ function mergeWithDefaults(candidate: Partial<SiteContent>): SiteContent {
     };
   });
 
+  const hasPlaceholderText = (text?: string): boolean =>
+    Boolean(text && /details to be updated|to be updated|replace with|coming soon|sample placeholder/i.test(text));
+
   const mergedProjects = (Array.isArray(candidate.projects) ? candidate.projects : base.projects).map((p) => {
     const def = baseProjectMap.get(p.id);
     const hasCustomPreview = Boolean(p.previewImage && p.previewImage.trim().length > 0);
+    const staleIntegrations = Array.isArray(p.integrations) && p.integrations.some((item) => hasPlaceholderText(item));
     return {
       ...p,
       slug: p.slug || def?.slug,
       previewImage: hasCustomPreview ? p.previewImage : def?.previewImage,
+      previewCaption: hasPlaceholderText(p.previewCaption) && def ? def.previewCaption : p.previewCaption,
       isPreviewPlaceholder: hasCustomPreview ? p.isPreviewPlaceholder : (def?.isPreviewPlaceholder ?? p.isPreviewPlaceholder),
+      integrations: staleIntegrations && def ? def.integrations : p.integrations,
+      deploymentInfo: hasPlaceholderText(p.deploymentInfo) && def ? def.deploymentInfo : p.deploymentInfo,
       resultMetrics: p.resultMetrics && p.resultMetrics.length > 0 ? p.resultMetrics : def?.resultMetrics,
       outcome: p.outcome || def?.outcome,
       repoUrl: p.repoUrl || def?.repoUrl,
@@ -213,6 +223,32 @@ function mergeWithDefaults(candidate: Partial<SiteContent>): SiteContent {
     }
   );
 
+  const baseStartupMap = new Map(base.startups.map((s) => [s.id, s]));
+  const mergedStartups = (Array.isArray(candidate.startups) ? candidate.startups : base.startups).map((s) => {
+    const def = baseStartupMap.get(s.id);
+    if (
+      def &&
+      (s.isPlaceholder ||
+        hasPlaceholderText(s.role) ||
+        hasPlaceholderText(s.websiteStatus) ||
+        s.services?.some((srv) => hasPlaceholderText(srv)))
+    ) {
+      return def;
+    }
+    return s;
+  });
+
+  const baseTestimonialMap = new Map((base.testimonials ?? []).map((t) => [t.id, t]));
+  const mergedTestimonials = (
+    Array.isArray(candidate.testimonials) ? candidate.testimonials : (base.testimonials ?? [])
+  ).map((t) => {
+    const def = baseTestimonialMap.get(t.id);
+    if (def && (t.isPlaceholder || hasPlaceholderText(t.quote) || /\(sample\)/i.test(t.name))) {
+      return def;
+    }
+    return t;
+  });
+
   return {
     profile: mergedProfile,
     marquee: { ...base.marquee, ...(candidate.marquee ?? {}) },
@@ -224,9 +260,9 @@ function mergeWithDefaults(candidate: Partial<SiteContent>): SiteContent {
     about: { ...base.about, ...(candidate.about ?? {}) },
     learningAreas: Array.isArray(candidate.learningAreas) ? candidate.learningAreas : base.learningAreas,
     projects: mergedProjects,
-    startups: Array.isArray(candidate.startups) ? candidate.startups : base.startups,
+    startups: mergedStartups,
     services: Array.isArray(candidate.services) ? candidate.services : base.services,
-    testimonials: Array.isArray(candidate.testimonials) ? candidate.testimonials : base.testimonials,
+    testimonials: mergedTestimonials,
     capabilities: Array.isArray(candidate.capabilities) ? candidate.capabilities : base.capabilities,
     processSteps: Array.isArray(candidate.processSteps) ? candidate.processSteps : base.processSteps,
     skillCategories: Array.isArray(candidate.skillCategories) ? candidate.skillCategories : base.skillCategories,

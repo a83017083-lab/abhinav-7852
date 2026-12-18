@@ -10,6 +10,8 @@ import {
   Bot,
   Calendar,
   Check,
+  Copy,
+  Download,
   ExternalLink,
   Globe,
   Loader2,
@@ -43,6 +45,7 @@ import {
   validateContactForm,
   type ContactFormValues,
 } from './utils/portfolioLogic';
+import type { ClientEstimateBreakdown } from './utils/clientEstimator';
 import { LoadingScreen } from './components/LoadingScreen';
 import { Navbar } from './components/Navbar';
 import { S3AiLogo, VectoraLogo, ZapLinkLogo } from './components/BrandMarks';
@@ -54,12 +57,7 @@ import { TrainWindowJourney } from './components/TrainWindowJourney';
 import { SocialProfileCards } from './components/SocialProfileCards';
 import { SystemsAndNotesSection } from './components/SystemsAndNotesSection';
 import { WorkWithMeSection } from './components/WorkWithMeSection';
-import { TestimonialsSection } from './components/TestimonialsSection';
 import { NotesPage } from './components/NotesPage';
-import { onAuthStateChanged, type User } from 'firebase/auth';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
-import { OperationType, auth, db, handleFirestoreError } from './firebase';
-import { CloudInquiryPanel } from './components/CloudInquiryPanel';
 import {
   AmbientCursorGlow,
   CountUpStat,
@@ -212,27 +210,10 @@ export default function App() {
   const [evaluationError, setEvaluationError] = useState<string | null>(null);
   const [evaluationResult, setEvaluationResult] = useState<DecisionEvaluation | null>(null);
 
-  // Firebase Auth + Firestore inquiry submission state
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
+  // Inquiry submission state
   const [isSavingCloud, setIsSavingCloud] = useState(false);
   const [cloudSavedId, setCloudSavedId] = useState<string | null>(null);
   const [cloudSaveError, setCloudSaveError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setFirebaseUser(user);
-      setAuthReady(true);
-      if (user) {
-        setFormValues((prev) => ({
-          ...prev,
-          name: prev.name || (user.displayName || '').slice(0, 100),
-          email: prev.email || (user.email || '').slice(0, 160),
-        }));
-      }
-    });
-    return unsubscribe;
-  }, []);
 
   const allSkills = useMemo(
     () => siteContent.skillCategories.flatMap((cat) => cat.skills.map((s) => s.name)),
@@ -266,19 +247,19 @@ export default function App() {
         : null;
 
     const routeTitles: Record<PageRoute, string> = {
-      home: siteContent.seo.homeTitle || 'Abhinav Kumar — Entrepreneur, AI Developer & Builder',
-      about: siteContent.seo.aboutTitle || 'About · Abhinav Kumar — Entrepreneur & AI Builder',
-      work: siteContent.seo.workTitle || 'Work · Abhinav Kumar — AI Agents, Automations & ZapLink',
-      now: siteContent.seo.nowTitle || 'Now · Abhinav Kumar — Building VECTORA AI & S³AI+',
-      notes: siteContent.seo.notesTitle || 'Notes · Abhinav Kumar — AI Systems & Automation Writing',
-      contact: siteContent.seo.contactTitle || 'Contact · Abhinav Kumar — Start an AI or Automation Build',
+      home: siteContent.seo.homeTitle || 'Abhinav Kumar Studio — AI Systems, Agents & Ventures',
+      about: siteContent.seo.aboutTitle || 'About · Abhinav Kumar Studio',
+      work: siteContent.seo.workTitle || 'Work · Abhinav Kumar Studio — AI Agents, Automations & ZapLink',
+      now: siteContent.seo.nowTitle || 'Now · Abhinav Kumar Studio — VECTORA AI & S³AI+',
+      notes: siteContent.seo.notesTitle || 'Notes · Abhinav Kumar Studio — AI Systems & Automation',
+      contact: siteContent.seo.contactTitle || 'Contact · Abhinav Kumar Studio — Start a Build',
     };
 
     const routeDescriptions: Record<PageRoute, string> = {
       home:
         siteContent.seo.homeDescription ||
         siteContent.seo.metaDescription ||
-        'Abhinav Kumar builds AI agents, n8n workflow automations, voice systems, and live web tools like ZapLink.',
+        'Abhinav Kumar Studio builds AI agents, n8n workflow automations, voice systems, and live web tools like ZapLink.',
       about:
         siteContent.seo.aboutDescription ||
         'Learn about Abhinav Kumar — journey from NCC and BCC to Python full-stack AI development and VECTORA AI.',
@@ -287,16 +268,16 @@ export default function App() {
         'Explore 11 shipped AI agents, business automation pipelines, interactive system blueprints, and ZapLink live on Vercel.',
       now:
         siteContent.seo.nowDescription ||
-        'What Abhinav Kumar is building right now: VECTORA AI (Vectorai.tech), S³AI+, services, and practical AI builds.',
+        'What Abhinav Kumar Studio is building right now: VECTORA AI (Vectorai.tech), S³AI+, services, and practical AI builds.',
       notes:
         siteContent.seo.notesDescription ||
         'Short technical notes by Abhinav Kumar on building reliable AI workflows, agents, n8n pipelines, and focused web apps.',
       contact:
         siteContent.seo.contactDescription ||
-        'Work with Abhinav Kumar on WhatsApp AI agents, business workflow automation, or custom AI web apps.',
+        'Work with Abhinav Kumar Studio on WhatsApp AI agents, business workflow automation, or custom AI web apps.',
     };
 
-    const nextTitle = activeNote ? `${activeNote.title} · Notes · Abhinav Kumar` : routeTitles[currentPage];
+    const nextTitle = activeNote ? `${activeNote.title} · Notes · Abhinav Kumar Studio` : routeTitles[currentPage];
     const nextDesc = activeNote ? activeNote.summary : routeDescriptions[currentPage];
     const nextOgImage = resolveMediaUrl(siteContent.seo.ogImage || '/assets/og/og-portfolio.png');
     const canonicalPath =
@@ -420,6 +401,20 @@ export default function App() {
     [navigateToPage]
   );
 
+  const handleApplyClientEstimate = useCallback(
+    (estimate: ClientEstimateBreakdown) => {
+      setFormValues((prev) => ({
+        ...prev,
+        subject: `${estimate.track.title} (${estimate.formattedTotal})`,
+        message: estimate.briefSummary,
+      }));
+      setFormErrors({});
+      setFormValidated(false);
+      navigateToPage('contact');
+    },
+    [navigateToPage]
+  );
+
   const sliderProjects = useMemo(() => {
     const filtered = filterProjects(siteContent.projects, 'All', activeSkillFilter);
     return filtered.length > 0 ? filtered : siteContent.projects;
@@ -469,15 +464,15 @@ export default function App() {
       return;
     }
 
-    // Blueprint-synchronized volumetric bounds (verbatim from firebase-blueprint.json)
+    // Blueprint-synchronized volumetric bounds
     const cleanName = formValues.name.trim().slice(0, 100);
     const cleanEmail = formValues.email.trim().slice(0, 160);
     const cleanNeed = formValues.subject.trim().slice(0, 140);
-    const cleanTopic = cleanNeed.slice(0, 80);
     const cleanMessage = formValues.message.trim().slice(0, 2000);
 
     setFormErrors({});
     setFormValidated(true);
+    setIsSavingCloud(true);
 
     // Deliver validated inquiry to the shared backend inbox
     try {
@@ -500,53 +495,14 @@ export default function App() {
       });
       if (inquiryRes.ok) {
         const saved = (await inquiryRes.json()) as { id?: string };
-        if (saved.id && !firebaseUser) {
+        if (saved.id) {
           setCloudSavedId(saved.id);
         }
       }
     } catch {
       // Non-fatal fallback; email app link remains available
-    }
-
-    if (firebaseUser && firebaseUser.emailVerified) {
-      setIsSavingCloud(true);
-      const collectionPath = 'inquiries';
-      try {
-        const payload: Record<string, unknown> = {
-          senderUid: firebaseUser.uid,
-          name: cleanName,
-          email: cleanEmail,
-          subject: cleanNeed,
-          message: cleanMessage,
-          status: 'new',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        };
-        if (cleanTopic) {
-          payload.topic = cleanTopic;
-        }
-        if (evaluationResult) {
-          if (evaluationResult.recommendedTrack) {
-            payload.aiTrack = evaluationResult.recommendedTrack.slice(0, 60);
-          }
-          if (typeof evaluationResult.impactScorePercent === 'number') {
-            payload.aiImpactScore = Math.max(0, Math.min(100, evaluationResult.impactScorePercent));
-          }
-          payload.aiReady = Boolean(evaluationResult.readyForBuild);
-        }
-
-        const docRef = await addDoc(collection(db, collectionPath), payload);
-        setCloudSavedId(docRef.id);
-      } catch (error) {
-        setCloudSaveError('Could not save your inquiry to Firestore. You can still send via email below.');
-        try {
-          handleFirestoreError(error, OperationType.CREATE, collectionPath);
-        } catch {
-          // Structured error logged by handleFirestoreError; UI remains usable via email fallback
-        }
-      } finally {
-        setIsSavingCloud(false);
-      }
+    } finally {
+      setIsSavingCloud(false);
     }
   };
 
@@ -909,8 +865,10 @@ export default function App() {
                             }}
                           />
                           <div className="relative z-10">
-                            <span className="font-serif-editorial text-5xl text-[var(--sage)]">02</span>
-                            <h3 className="font-serif-editorial mt-5 italic text-3xl text-[var(--ink)]">
+                            <span className="font-serif-editorial inline-block text-5xl text-[var(--sage)] transition-transform duration-300 group-hover:-translate-y-0.5">
+                              02
+                            </span>
+                            <h3 className="font-serif-editorial font-tracking-hover mt-5 italic text-3xl text-[var(--ink)] group-hover:text-[var(--accent)]">
                               What I&apos;ve built
                             </h3>
                             <p className="mt-2 max-w-[225px] text-xs leading-relaxed text-[var(--muted)]">
@@ -918,7 +876,7 @@ export default function App() {
                             </p>
                           </div>
                           <span className="relative z-10 inline-flex items-center gap-1.5 font-mono text-[10.5px] font-medium tracking-[0.14em] text-[var(--ink-soft)] uppercase">
-                            <span>Read chapter</span>
+                            <SlotRollText>Read chapter</SlotRollText>
                             <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-1" />
                           </span>
                         </button>
@@ -947,8 +905,10 @@ export default function App() {
                             VECTORA
                           </span>
                           <div className="relative z-10">
-                            <span className="font-serif-editorial text-5xl text-[var(--on-sun)]">03</span>
-                            <h3 className="font-serif-editorial mt-5 italic text-3xl text-[var(--on-sun)]">
+                            <span className="font-serif-editorial inline-block text-5xl text-[var(--on-sun)] transition-transform duration-300 group-hover:-translate-y-0.5">
+                              03
+                            </span>
+                            <h3 className="font-serif-editorial font-tracking-hover mt-5 italic text-3xl text-[var(--on-sun)]">
                               What I&apos;m building now
                             </h3>
                             <p className="mt-2 max-w-[235px] text-xs leading-relaxed text-[var(--on-sun)]/78">
@@ -956,7 +916,7 @@ export default function App() {
                             </p>
                           </div>
                           <span className="relative z-10 inline-flex items-center gap-1.5 font-mono text-[10.5px] font-medium tracking-[0.14em] text-[var(--on-sun)] uppercase">
-                            <span>Read chapter</span>
+                            <SlotRollText>Read chapter</SlotRollText>
                             <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-1" />
                           </span>
                         </button>
@@ -978,10 +938,37 @@ export default function App() {
                   />
                 )}
 
-                {/* TESTIMONIALS — Collaborator Quotes */}
-                {siteContent.sectionVisibility.showTestimonials !== false && (
-                  <TestimonialsSection testimonials={siteContent.testimonials} />
-                )}
+                {/* TESTIMONIALS — Collaborator & Client Feedback (Admin Toggleable) */}
+                {siteContent.sectionVisibility.showTestimonials &&
+                  (siteContent.testimonials?.length ?? 0) > 0 && (
+                    <section className="mx-auto max-w-6xl px-5 py-16 sm:px-8">
+                      <div className="mb-10 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                        <div>
+                          <EyebrowReveal>Client &amp; Collaborator Notes</EyebrowReveal>
+                          <h2 className="font-serif-editorial mt-2 text-3xl text-[var(--ink)] sm:text-4xl">
+                            Words from teams <em className="italic text-[var(--accent)]">I&apos;ve built with.</em>
+                          </h2>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+                        {(siteContent.testimonials ?? []).map((item, idx) => (
+                          <Reveal key={item.id || idx} delay={0.06 * idx} y={16}>
+                            <SpotlightCard className="flex h-full flex-col justify-between p-6">
+                              <p className="text-sm leading-relaxed text-[var(--ink-soft)]">
+                                &ldquo;{item.quote}&rdquo;
+                              </p>
+                              <div className="mt-6 border-t border-[var(--border)] pt-4">
+                                <p className="text-sm font-medium text-[var(--ink)]">{item.name}</p>
+                                <p className="mt-0.5 font-mono text-[10.5px] tracking-[0.06em] text-[var(--muted)]">
+                                  {[item.role, item.company].filter(Boolean).join(' · ')}
+                                </p>
+                              </div>
+                            </SpotlightCard>
+                          </Reveal>
+                        ))}
+                      </div>
+                    </section>
+                  )}
 
                 {/* FIND ME ONLINE — Social Media Profile Cards (Reference Website Layout) */}
                 {siteContent.sectionVisibility.showSocialCards && (
@@ -1081,6 +1068,31 @@ export default function App() {
                           </Reveal>
                         ))}
                       </div>
+
+                      {(siteContent.profile.resumeUrl || PERSONAL_PROFILE.resumeUrl) && (
+                        <div className="mt-7 flex flex-wrap items-center gap-3">
+                          <a
+                            href={resolveMediaUrl(
+                              siteContent.profile.resumeUrl || PERSONAL_PROFILE.resumeUrl || ''
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            download
+                            className="btn-pill-solid inline-flex h-11 items-center gap-2 px-5 text-xs font-medium"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>Download Resume (PDF)</span>
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => navigateToPage('contact')}
+                            className="btn-pill-ghost inline-flex h-11 items-center gap-2 px-5 text-xs font-medium"
+                          >
+                            <span>Discuss a Project</span>
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1354,10 +1366,11 @@ export default function App() {
                     </Reveal>
                   )}
 
-                  {/* Meaningful Replacement for Duplicate Project Grid: Interactive System Blueprints + Builder's Field Notes */}
+                  {/* Interactive System Blueprints + Client Project Estimator + Builder's Field Notes */}
                   <SystemsAndNotesSection
                     onSelectProject={(project) => setActiveProject(project)}
                     onOpenNote={navigateToNote}
+                    onApplyEstimate={handleApplyClientEstimate}
                     projects={siteContent.projects}
                     journalEntries={siteContent.journalEntries}
                     showBlueprints={siteContent.sectionVisibility.showSystemBlueprints}
@@ -1649,18 +1662,19 @@ export default function App() {
                             )}
                           </div>
                           <h1 className="font-serif-editorial mt-3 text-5xl leading-[1.03] text-[var(--ink)] sm:text-6xl">
-                            Let&apos;s build
-                            <br />
-                            <em className="italic text-[var(--accent)]">something.</em>
+                            <RevealLine delay={0.06}>Let&apos;s build</RevealLine>
+                            <RevealLine delay={0.14}>
+                              <em className="italic text-[var(--accent)]">something.</em>
+                            </RevealLine>
                           </h1>
                           <p className="mt-4 text-sm leading-relaxed text-[var(--muted)]">
                             Tell me what manual workflow slows you down, or the AI tool you want to
                             build. Use the AI Fit Check to instantly classify and score your workflow.
                           </p>
 
-                          {/* Direct Call Booking CTA */}
-                          {(siteContent.profile.bookingUrl || PERSONAL_PROFILE.bookingUrl) && (
-                            <div className="mt-6">
+                          {/* Direct Quick Actions: Intro Call (when configured), Resume PDF & Copy Email */}
+                          <div className="mt-6 flex flex-wrap items-center gap-2.5">
+                            {(siteContent.profile.bookingUrl || PERSONAL_PROFILE.bookingUrl) && (
                               <a
                                 href={siteContent.profile.bookingUrl || PERSONAL_PROFILE.bookingUrl}
                                 target="_blank"
@@ -1671,8 +1685,39 @@ export default function App() {
                                 <span>Book a 15-min Intro Call</span>
                                 <ArrowUpRight className="h-3.5 w-3.5" />
                               </a>
-                            </div>
-                          )}
+                            )}
+                            {(siteContent.profile.resumeUrl || PERSONAL_PROFILE.resumeUrl) && (
+                              <a
+                                href={resolveMediaUrl(
+                                  siteContent.profile.resumeUrl || PERSONAL_PROFILE.resumeUrl || ''
+                                )}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                download
+                                className="btn-pill-ghost inline-flex h-11 items-center gap-2 px-4 text-xs font-medium"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                <span>Download Resume</span>
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              onClick={handleCopyEmail}
+                              className="btn-pill-ghost inline-flex h-11 items-center gap-2 px-4 text-xs font-medium"
+                            >
+                              {copiedEmail ? (
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
+                                  <span>Email Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3.5 w-3.5" />
+                                  <span>Copy Email</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
 
                           <ul className="mt-8 divide-y divide-[var(--border)] border-y border-[var(--border)]">
                             <li>
@@ -1712,8 +1757,6 @@ export default function App() {
                               </li>
                             ))}
                           </ul>
-
-                          <CloudInquiryPanel user={firebaseUser} authReady={authReady} />
                         </div>
 
                         {/* Right Interactive Form Card — Simplified: Free-Text "What do you need?" + Name + Email + Message */}
@@ -1828,11 +1871,7 @@ export default function App() {
                                   <ArrowUpRight className="h-3.5 w-3.5" />
                                 )}
                                 <span>
-                                  {isSavingCloud
-                                    ? 'Saving to Cloud...'
-                                    : firebaseUser
-                                      ? 'Send to Cloud Inbox'
-                                      : 'Send message'}
+                                  {isSavingCloud ? 'Sending...' : 'Send message'}
                                 </span>
                               </button>
 

@@ -221,7 +221,7 @@ export interface SignInLogEntry {
 export const DEFAULT_SITE_CONTENT: SiteContent = {
   profile: {
     name: PERSONAL_PROFILE.name,
-    brandMark: 'Abhinav',
+    brandMark: 'Abhinav Studio',
     headline: PERSONAL_PROFILE.headline,
     heroTitle: "Hi, I'm Abhinav Kumar.",
     heroAccent: 'I build AI that runs real work.',
@@ -385,7 +385,7 @@ export const DEFAULT_SITE_CONTENT: SiteContent = {
     showChapters: true,
     showSocialCards: true,
     showWorkWithMe: true,
-    showTestimonials: true,
+    showTestimonials: false,
     showTrainJourney: true,
     showToolkit: true,
     showZapLinkFrame: true,
@@ -395,33 +395,33 @@ export const DEFAULT_SITE_CONTENT: SiteContent = {
     announcementText: '',
   },
   seo: {
-    homeTitle: 'Abhinav Kumar — Entrepreneur, AI Developer & Builder',
-    aboutTitle: 'About · Abhinav Kumar — Entrepreneur & AI Builder',
-    workTitle: 'Work · Abhinav Kumar — AI Agents, Automations & ZapLink',
-    nowTitle: 'Now · Abhinav Kumar — Building VECTORA AI & S³AI+',
-    notesTitle: 'Notes · Abhinav Kumar — AI Systems & Automation Writing',
-    contactTitle: 'Contact · Abhinav Kumar — Start an AI or Automation Build',
+    homeTitle: 'Abhinav Kumar Studio — AI Systems, Agents & Ventures',
+    aboutTitle: 'About · Abhinav Kumar Studio',
+    workTitle: 'Work · Abhinav Kumar Studio — AI Agents, Automations & ZapLink',
+    nowTitle: 'Now · Abhinav Kumar Studio — VECTORA AI & S³AI+',
+    notesTitle: 'Notes · Abhinav Kumar Studio — AI Systems & Automation',
+    contactTitle: 'Contact · Abhinav Kumar Studio — Start a Build',
     metaDescription:
-      'Portfolio of Abhinav Kumar — Entrepreneur, AI Developer, AI Builder & Co-Founder of VECTORA AI.',
+      'Abhinav Kumar Studio — Entrepreneur, AI Developer, AI Builder & Co-Founder of VECTORA AI.',
     homeDescription:
-      'Abhinav Kumar builds AI agents, n8n workflow automations, voice systems, and live web tools like ZapLink. Co-Founder of VECTORA AI.',
+      'Abhinav Kumar Studio builds AI agents, n8n workflow automations, voice systems, and live web tools like ZapLink. Co-Founder of VECTORA AI.',
     aboutDescription:
       'Learn about Abhinav Kumar — journey from NCC and BCC to Python full-stack AI development and co-building VECTORA AI.',
     workDescription:
       'Explore 11 shipped AI agents, business automation pipelines, interactive system blueprints, and ZapLink live on Vercel.',
     nowDescription:
-      'What Abhinav Kumar is building right now: VECTORA AI (Vectorai.tech), S³AI+, services, and practical AI builds.',
+      'What Abhinav Kumar Studio is building right now: VECTORA AI (Vectorai.tech), S³AI+, services, and practical AI builds.',
     notesDescription:
       'Short technical notes by Abhinav Kumar on building reliable AI workflows, agents, n8n pipelines, and focused web apps.',
     contactDescription:
-      'Work with Abhinav Kumar on WhatsApp AI agents, business workflow automation, or custom AI web apps. Score your brief or book a call.',
+      'Work with Abhinav Kumar Studio on WhatsApp AI agents, business workflow automation, or custom AI web apps. Score your brief or book a call.',
     ogImage: '/assets/og/og-portfolio.png',
   },
   footer: {
     availabilityText: '2 slots open for January',
     farewellHeading: 'See you',
     farewellAccent: 'around.',
-    copyrightText: 'Abhinav Kumar · Built with precision',
+    copyrightText: 'Abhinav Kumar Studio · Built with precision',
     skylineBannerText: "OPEN FOR NEW BUILDS ✦ LET'S TALK",
   },
 };

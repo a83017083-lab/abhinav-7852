@@ -138,7 +138,7 @@ export function verifyTotpCode(
 export function buildOtpAuthUri(
   username: string,
   secretBase32: string,
-  issuer = 'Abhinav Portfolio Admin'
+  issuer = 'Abhinav Studio Console'
 ): string {
   const cleanSecret = secretBase32.toUpperCase().replace(/[^A-Z2-7]/g, '');
   const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(username)}`;
