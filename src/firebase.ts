@@ -15,7 +15,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
-  getFirestore,
+  initializeFirestore,
   increment,
   limit,
   orderBy,
@@ -34,7 +34,14 @@ import firebaseConfig from '../firebase-applet-config.json';
 import type { EstimatorCurrency, EstimatorTrackId } from './utils/clientEstimator';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = initializeFirestore(
+  app,
+  {
+    experimentalAutoDetectLongPolling: true,
+    ignoreUndefinedProperties: true,
+  },
+  firebaseConfig.firestoreDatabaseId
+);
 export const auth = getAuth(app);
 
 const googleProvider = new GoogleAuthProvider();
@@ -99,8 +106,22 @@ async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    const message = error instanceof Error ? error.message : String(error);
+    // Expected when global default-deny rules reject unauthenticated test reads
+    if (code === 'permission-denied') return;
+    // Ignore transient offline/network drops in preview iframes or spotty connections
+    if (
+      code === 'unavailable' ||
+      (typeof navigator !== 'undefined' && navigator.onLine === false)
+    ) {
+      return;
+    }
+    if (message.includes('the client is offline')) {
+      console.warn('Firestore connection could not be established immediately; operating with automatic retry.');
     }
   }
 }

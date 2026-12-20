@@ -207,19 +207,9 @@ export const SecurityAndBackupsPanel: React.FC<{
   const [currentPassword, setCurrentPassword] = useState('');
   const [newUsername, setNewUsername] = useState(security.username);
   const [newPassword, setNewPassword] = useState('');
-  const [credTotp, setCredTotp] = useState('');
 
-  // Rotate 2FA state
-  const [rotatePassword, setRotatePassword] = useState('');
-  const [rotationData, setRotationData] = useState<{
-    rotationId: string;
-    secretFormatted: string;
-    qrDataUrl: string;
-  } | null>(null);
-  const [rotateTotp, setRotateTotp] = useState('');
-
-  // Recovery codes state
-  const [regenTotp, setRegenTotp] = useState('');
+  // Recovery codes state (used for Forgot Password reset)
+  const [regenPassword, setRegenPassword] = useState('');
   const [freshCodes, setFreshCodes] = useState<string[] | null>(null);
   const [copiedCodes, setCopiedCodes] = useState(false);
 
@@ -288,59 +278,15 @@ export const SecurityAndBackupsPanel: React.FC<{
             currentPassword,
             newUsername: newUsername.trim(),
             newPassword: newPassword || undefined,
-            totpCode: credTotp.trim(),
           },
         }
       );
       onSecurityUpdated({ username: data.username }, data.auditEntry);
       setCurrentPassword('');
       setNewPassword('');
-      setCredTotp('');
       setNotice('Updated admin credentials successfully.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update credentials.');
-    }
-  };
-
-  const handleRotateInit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    try {
-      const data = await adminApiFetch<{
-        rotationId: string;
-        secretFormatted: string;
-        qrDataUrl: string;
-      }>('/api/admin/security/rotate-2fa/init', {
-        method: 'POST',
-        token,
-        body: { currentPassword: rotatePassword },
-      });
-      setRotationData(data);
-      setRotatePassword('');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not start 2FA rotation.');
-    }
-  };
-
-  const handleRotateConfirm = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!rotationData) return;
-    setError(null);
-    try {
-      const data = await adminApiFetch<{ ok: boolean; auditEntry: AuditLogEntry }>(
-        '/api/admin/security/rotate-2fa/confirm',
-        {
-          method: 'POST',
-          token,
-          body: { rotationId: rotationData.rotationId, totpCode: rotateTotp.trim() },
-        }
-      );
-      setRotationData(null);
-      setRotateTotp('');
-      onSecurityUpdated({}, data.auditEntry);
-      setNotice('Rotated Authenticator 2FA secret key.');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not confirm 2FA rotation.');
     }
   };
 
@@ -355,12 +301,12 @@ export const SecurityAndBackupsPanel: React.FC<{
       }>('/api/admin/security/regenerate-recovery-codes', {
         method: 'POST',
         token,
-        body: { totpCode: regenTotp.trim() },
+        body: { currentPassword: regenPassword },
       });
       setFreshCodes(data.recoveryCodes);
-      setRegenTotp('');
+      setRegenPassword('');
       onSecurityUpdated({ remainingRecoveryCodes: data.remainingRecoveryCodes }, data.auditEntry);
-      setNotice('Generated 8 fresh one-time recovery codes.');
+      setNotice('Generated 8 fresh one-time password recovery codes.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not regenerate recovery codes.');
     }
@@ -553,7 +499,7 @@ export const SecurityAndBackupsPanel: React.FC<{
         )}
       </div>
 
-      {/* Password & 2FA Controls */}
+      {/* Password & Recovery Code Controls */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <form onSubmit={handleChangeCredentials} className={`${cardCls} space-y-3`}>
           <h4 className="font-serif-editorial text-xl text-[var(--ink-primary)] flex items-center gap-2">
@@ -588,17 +534,6 @@ export const SecurityAndBackupsPanel: React.FC<{
               onChange={(e) => setNewPassword(e.target.value)}
             />
           </div>
-          <div>
-            <label className={labelCls}>6-Digit Authenticator Code</label>
-            <input
-              type="text"
-              inputMode="numeric"
-              required
-              className={inputCls}
-              value={credTotp}
-              onChange={(e) => setCredTotp(e.target.value)}
-            />
-          </div>
           <button
             type="submit"
             className="rounded-full bg-[var(--ink-primary)] text-[var(--bg-page)] px-5 py-2 text-xs font-medium hover:opacity-90"
@@ -609,73 +544,24 @@ export const SecurityAndBackupsPanel: React.FC<{
 
         <div className={`${cardCls} space-y-4`}>
           <h4 className="font-serif-editorial text-xl text-[var(--ink-primary)] flex items-center gap-2">
-            <RefreshCw className="w-4 h-4 text-[var(--accent-gold)]" /> Authenticator 2FA & Recovery Codes
+            <RefreshCw className="w-4 h-4 text-[var(--accent-gold)]" /> Password Recovery Codes
           </h4>
+          <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
+            Use any one-time code below on the <span className="text-[var(--ink-primary)] font-medium">Forgot password?</span> screen if you ever forget your password.
+          </p>
 
-          {!rotationData ? (
-            <form onSubmit={handleRotateInit} className="space-y-2.5">
-              <label className={labelCls}>Rotate 2FA Secret (enter current password)</label>
-              <div className="flex gap-2">
-                <input
-                  type="password"
-                  required
-                  className={`${inputCls} flex-1`}
-                  placeholder="Current password"
-                  value={rotatePassword}
-                  onChange={(e) => setRotatePassword(e.target.value)}
-                />
-                <button
-                  type="submit"
-                  className="rounded-xl border border-[var(--accent-gold)]/50 bg-[var(--accent-gold-bg)] px-4 py-2 text-xs font-medium text-[var(--accent-gold)] shrink-0"
-                >
-                  Generate QR
-                </button>
-              </div>
-            </form>
-          ) : (
-            <form onSubmit={handleRotateConfirm} className="space-y-3 rounded-xl bg-[var(--bg-page)] p-3.5 border border-[var(--border-subtle)]">
-              <div className="flex items-center gap-3">
-                <img src={rotationData.qrDataUrl} alt="New 2FA QR" className="w-24 h-24 rounded-lg bg-white p-1" />
-                <div className="text-xs space-y-1">
-                  <p className="text-[var(--ink-primary)] font-medium">Scan new QR code</p>
-                  <code className="block font-mono text-[10px] text-[var(--accent-gold)] break-all">
-                    {rotationData.secretFormatted}
-                  </code>
-                </div>
-              </div>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  required
-                  placeholder="6-digit code"
-                  className={`${inputCls} flex-1`}
-                  value={rotateTotp}
-                  onChange={(e) => setRotateTotp(e.target.value)}
-                />
-                <button
-                  type="submit"
-                  className="rounded-xl bg-[var(--accent-gold)] text-[#141418] px-4 py-2 text-xs font-semibold"
-                >
-                  Confirm
-                </button>
-              </div>
-            </form>
-          )}
-
-          <form onSubmit={handleRegenRecovery} className="space-y-2.5 pt-3 border-t border-[var(--border-subtle)]">
+          <form onSubmit={handleRegenRecovery} className="space-y-2.5 pt-2 border-t border-[var(--border-subtle)]">
             <label className={labelCls}>
               Regenerate Recovery Codes ({security.remainingRecoveryCodes} remaining)
             </label>
             <div className="flex gap-2">
               <input
-                type="text"
-                inputMode="numeric"
+                type="password"
                 required
-                placeholder="6-digit Authenticator code"
+                placeholder="Current password"
                 className={`${inputCls} flex-1`}
-                value={regenTotp}
-                onChange={(e) => setRegenTotp(e.target.value)}
+                value={regenPassword}
+                onChange={(e) => setRegenPassword(e.target.value)}
               />
               <button
                 type="submit"

@@ -5,7 +5,7 @@ export function buildOpenApiSpec(baseUrl: string) {
       title: 'Abhinav Kumar — Private CRM & Portfolio API',
       version: '1.0.0',
       description:
-        'Versioned REST API connecting the public portfolio, private Admin Panel OS, and n8n automation workflows. Protected by single-owner httpOnly session + 2FA or scoped SHA-256 API keys.',
+        'Versioned REST API connecting the public portfolio, private Admin Panel OS, and n8n automation workflows. Protected by single-owner Username + Password httpOnly session or scoped SHA-256 API keys.',
     },
     servers: [{ url: baseUrl || '/', description: 'Shared Backend API' }],
     components: {
@@ -14,7 +14,7 @@ export function buildOpenApiSpec(baseUrl: string) {
           type: 'apiKey',
           in: 'cookie',
           name: 'admin_session',
-          description: 'Session issued after Password + RFC 6238 TOTP 2FA login.',
+          description: 'Session issued after Username + Password login.',
         },
         ApiKeyAuth: {
           type: 'apiKey',

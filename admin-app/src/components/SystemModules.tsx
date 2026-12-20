@@ -35,7 +35,7 @@ export const SettingsModule: React.FC<{
     <div className="space-y-6">
       <div>
         <h2 className="text-2xl font-bold text-[var(--ink-primary)]">Settings & Security</h2>
-        <p className="text-sm text-[var(--ink-muted)]">System health, masked integration statuses, JSON backups, password changes, and Authenticator 2FA controls.</p>
+        <p className="text-sm text-[var(--ink-muted)]">System health, masked integration statuses, JSON backups, password changes, and recovery code controls.</p>
       </div>
 
       {info && (

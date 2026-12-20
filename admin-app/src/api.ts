@@ -151,30 +151,78 @@ export async function fetchCookieSession(): Promise<StoredAdminSession | null> {
   }
 }
 
-export async function checkBackendHealth(): Promise<BackendHealthStatus> {
-  const base = getApiBaseUrl();
+async function fetchHealthOnce(url: string, timeoutMs: number): Promise<BackendHealthStatus> {
   const started = performance.now();
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${base}/api/health`, {
+    const res = await fetch(url, {
       cache: 'no-store',
       credentials: 'include',
-      signal: AbortSignal.timeout(4500),
+      signal: controller.signal,
     });
-    if (!res.ok) return { reachable: false };
+    if (!res.ok) {
+      return {
+        reachable: false,
+        httpStatus: res.status,
+        reason: `Health check returned HTTP ${res.status}.`,
+      };
+    }
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.toLowerCase().includes('application/json')) {
+      return {
+        reachable: false,
+        httpStatus: res.status,
+        reason: 'Health endpoint returned a non-JSON response (possible proxy or routing mismatch).',
+      };
+    }
     const data = (await res.json()) as {
       ok?: boolean;
       timestamp?: string;
       publishedProjectsCount?: number;
     };
+    if (!data.ok) {
+      return {
+        reachable: false,
+        httpStatus: res.status,
+        reason: 'Backend health endpoint did not report ok: true.',
+      };
+    }
     return {
-      reachable: Boolean(data.ok),
+      reachable: true,
       timestamp: data.timestamp,
       publishedProjectsCount: data.publishedProjectsCount,
       latencyMs: Math.round(performance.now() - started),
+      httpStatus: res.status,
     };
-  } catch {
-    return { reachable: false };
+  } catch (err) {
+    const isAbort = err instanceof DOMException && err.name === 'AbortError';
+    return {
+      reachable: false,
+      reason: isAbort
+        ? 'Health check timed out while waiting for the backend (cold start or slow connection).'
+        : 'Network error reaching the backend health endpoint.',
+    };
+  } finally {
+    window.clearTimeout(timer);
   }
+}
+
+export async function checkBackendHealth(): Promise<BackendHealthStatus> {
+  const base = getApiBaseUrl();
+  const url = `${base}/api/health`;
+  const first = await fetchHealthOnce(url, 10000);
+  if (first.reachable) return first;
+
+  const isTransient =
+    first.httpStatus === undefined ||
+    first.httpStatus === 502 ||
+    first.httpStatus === 503 ||
+    first.httpStatus === 504;
+  if (!isTransient) return first;
+
+  await new Promise((resolve) => window.setTimeout(resolve, 600));
+  return fetchHealthOnce(url, 12000);
 }
 
 export async function adminApiFetch<T>(

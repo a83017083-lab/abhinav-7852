@@ -2361,7 +2361,7 @@ Description: ${lead.projectDescription || 'No description'}`;
       },
       version: '2.0.0',
       database: 'Cloud SQL for PostgreSQL (Drizzle ORM)',
-      authMode: 'Password + RFC 6238 TOTP 2FA + httpOnly Cookie Session',
+      authMode: 'Username + Password + httpOnly Cookie Session (Recovery Code Password Reset)',
     });
   });
 

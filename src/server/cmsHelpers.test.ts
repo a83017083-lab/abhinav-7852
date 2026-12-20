@@ -6,6 +6,7 @@ import {
   computeProjectChangedFields,
   filterPublishedContentForPublic,
   getNextScheduledItem,
+  isSameOriginAdminRequest,
   parseAllowedOrigins,
   promoteScheduledContent,
   validateImageBufferMagicBytes,
@@ -132,3 +133,119 @@ test('parseAllowedOrigins parses configured origins and strips trailing slashes'
   const devOrigins = parseAllowedOrigins('', false);
   assert.ok(devOrigins.includes('http://localhost:3001'));
 });
+
+test('isSameOriginAdminRequest allows verified same-origin browser calls and rejects cross-origin/untrusted calls', () => {
+  // Same-origin Origin matching Host + X-Requested-With
+  assert.equal(
+    isSameOriginAdminRequest({
+      origin: 'https://portfolio.example.com',
+      host: 'portfolio.example.com',
+      forwardedProto: 'https',
+      secFetchSite: 'same-origin',
+      requestedWith: 'XMLHttpRequest',
+    }),
+    true
+  );
+
+  // Same-origin GET with Referer instead of Origin
+  assert.equal(
+    isSameOriginAdminRequest({
+      referer: 'https://portfolio.example.com/admin-console/',
+      host: 'portfolio.example.com',
+      forwardedProto: 'https',
+      requestedWith: 'XMLHttpRequest',
+    }),
+    true
+  );
+
+  // Same-origin GET with Sec-Fetch-Site: same-origin and no Origin/Referer
+  assert.equal(
+    isSameOriginAdminRequest({
+      host: 'localhost:3000',
+      protocol: 'http',
+      secFetchSite: 'same-origin',
+      requestedWith: 'XMLHttpRequest',
+    }),
+    true
+  );
+
+  // Multi-value forwarded proxy headers behind loopback dev host
+  assert.equal(
+    isSameOriginAdminRequest({
+      origin: 'https://ais-dev.run.app',
+      host: 'localhost:3000',
+      forwardedHost: 'ais-dev.run.app, internal.proxy',
+      forwardedProto: 'https, http',
+      requestedWith: 'XMLHttpRequest',
+    }),
+    true
+  );
+
+  // Matching configured APP_URL even when Origin header differs from internal Host
+  assert.equal(
+    isSameOriginAdminRequest({
+      origin: 'https://abhinav.run.app',
+      host: '10.0.0.12:3000',
+      forwardedProto: 'https',
+      appUrl: 'https://abhinav.run.app',
+      requestedWith: 'XMLHttpRequest',
+    }),
+    true
+  );
+
+  // Cross-origin Origin blocked
+  assert.equal(
+    isSameOriginAdminRequest({
+      origin: 'https://evil.example.com',
+      host: 'portfolio.example.com',
+      forwardedProto: 'https',
+      requestedWith: 'XMLHttpRequest',
+    }),
+    false
+  );
+
+  // Sec-Fetch-Site cross-site blocked even with matching Host/Origin
+  assert.equal(
+    isSameOriginAdminRequest({
+      origin: 'https://portfolio.example.com',
+      host: 'portfolio.example.com',
+      forwardedProto: 'https',
+      secFetchSite: 'cross-site',
+      requestedWith: 'XMLHttpRequest',
+    }),
+    false
+  );
+
+  // Spoofed prefix origin blocked
+  assert.equal(
+    isSameOriginAdminRequest({
+      origin: 'https://portfolio.example.com.evil.com',
+      host: 'portfolio.example.com',
+      forwardedProto: 'https',
+      requestedWith: 'XMLHttpRequest',
+    }),
+    false
+  );
+
+  // Missing Origin + Referer + Sec-Fetch-Site (raw curl) blocked
+  assert.equal(
+    isSameOriginAdminRequest({
+      host: 'portfolio.example.com',
+      forwardedProto: 'https',
+      requestedWith: 'XMLHttpRequest',
+    }),
+    false
+  );
+
+  // Missing X-Requested-With anti-CSRF header blocked
+  assert.equal(
+    isSameOriginAdminRequest({
+      origin: 'https://portfolio.example.com',
+      host: 'portfolio.example.com',
+      forwardedProto: 'https',
+      secFetchSite: 'same-origin',
+    }),
+    false
+  );
+});
+

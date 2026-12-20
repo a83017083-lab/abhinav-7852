@@ -365,3 +365,100 @@ export function parseAllowedOrigins(envValue: string | undefined, isProd: boolea
   }
   return configured;
 }
+
+export interface SameOriginAdminRequestInput {
+  origin?: string | string[];
+  referer?: string | string[];
+  secFetchSite?: string | string[];
+  requestedWith?: string | string[];
+  host?: string | string[];
+  forwardedHost?: string | string[];
+  forwardedProto?: string | string[];
+  protocol?: string;
+  appUrl?: string;
+}
+
+function firstHeaderValue(value: string | string[] | undefined): string {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (typeof raw !== 'string') return '';
+  return raw.split(',')[0].trim();
+}
+
+function parseHttpOrigin(raw: string | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function isLoopbackHost(host: string): boolean {
+  const clean = host.trim().toLowerCase();
+  return (
+    clean === 'localhost' ||
+    clean.startsWith('localhost:') ||
+    clean === '127.0.0.1' ||
+    clean.startsWith('127.0.0.1:') ||
+    clean === '[::1]' ||
+    clean.startsWith('[::1]:')
+  );
+}
+
+/**
+ * Verifies whether a /api/admin/* request without X-Admin-App-Key originates from the
+ * same origin (e.g. embedded /admin-console/ preview or single-origin deployment).
+ * Requires anti-CSRF header (X-Requested-With: XMLHttpRequest) and rejects any
+ * cross-site / cross-origin / missing-browser-context request.
+ */
+export function isSameOriginAdminRequest(input: SameOriginAdminRequestInput): boolean {
+  const requestedWith = firstHeaderValue(input.requestedWith);
+  if (requestedWith !== 'XMLHttpRequest') {
+    return false;
+  }
+
+  const secFetchSite = firstHeaderValue(input.secFetchSite).toLowerCase();
+  if (secFetchSite && secFetchSite !== 'same-origin') {
+    return false;
+  }
+
+  const rawProto = firstHeaderValue(input.forwardedProto) || firstHeaderValue(input.protocol) || 'http';
+  const proto = rawProto.toLowerCase() === 'https' ? 'https' : 'http';
+  const host = firstHeaderValue(input.host);
+  const forwardedHost = firstHeaderValue(input.forwardedHost);
+
+  const expectedOrigins = new Set<string>();
+  if (host) {
+    const hostOrigin = parseHttpOrigin(`${proto}://${host}`);
+    if (hostOrigin) expectedOrigins.add(hostOrigin);
+  }
+  if (forwardedHost && (!host || isLoopbackHost(host))) {
+    const fwdOrigin = parseHttpOrigin(`${proto}://${forwardedHost}`);
+    if (fwdOrigin) expectedOrigins.add(fwdOrigin);
+  }
+  const configuredAppOrigin = parseHttpOrigin(input.appUrl);
+  if (configuredAppOrigin) {
+    expectedOrigins.add(configuredAppOrigin);
+  }
+
+  if (expectedOrigins.size === 0) {
+    return false;
+  }
+
+  const rawOrigin = firstHeaderValue(input.origin);
+  if (rawOrigin) {
+    const parsedOrigin = parseHttpOrigin(rawOrigin);
+    return parsedOrigin !== null && expectedOrigins.has(parsedOrigin);
+  }
+
+  const rawReferer = firstHeaderValue(input.referer);
+  if (rawReferer) {
+    const parsedReferer = parseHttpOrigin(rawReferer);
+    return parsedReferer !== null && expectedOrigins.has(parsedReferer);
+  }
+
+  return secFetchSite === 'same-origin';
+}
+

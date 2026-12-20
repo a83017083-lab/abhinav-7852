@@ -378,6 +378,8 @@ export interface BackendHealthStatus {
   timestamp?: string;
   publishedProjectsCount?: number;
   latencyMs?: number;
+  httpStatus?: number;
+  reason?: string;
 }
 
 export type AdminTabId =

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   Check,
   Copy,
@@ -11,7 +12,6 @@ import {
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
-  Smartphone,
   Sun,
 } from 'lucide-react';
 import {
@@ -35,16 +35,8 @@ interface AuthStatusResponse {
   configured: boolean;
   setupRequired: boolean;
   authMode: 'vault' | 'env';
-  twoFactorRequired: boolean;
-}
-
-interface SetupInitResponse {
-  setupToken: string;
-  username: string;
-  secretFormatted: string;
-  secretRaw: string;
-  otpauthUri: string;
-  qrDataUrl: string;
+  twoFactorRequired?: boolean;
+  passwordResetSupported?: boolean;
 }
 
 export const AuthGate: React.FC<AuthGateProps> = ({
@@ -54,26 +46,24 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 }) => {
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [setupRequired, setSetupRequired] = useState(false);
+  const [authMode, setAuthMode] = useState<'vault' | 'env'>('vault');
   const [health, setHealth] = useState<BackendHealthStatus>({ reachable: true });
   const [error, setError] = useState<string | null>(null);
   const [lockoutSec, setLockoutSec] = useState<number>(0);
 
-  // Setup state
-  const [setupStep, setSetupStep] = useState<'credentials' | 'authenticator'>('credentials');
+  // Setup state (Username + Password only)
   const [setupUsername, setSetupUsername] = useState('abhinav');
   const [setupPassword, setSetupPassword] = useState('');
   const [setupConfirmPassword, setSetupConfirmPassword] = useState('');
-  const [setupData, setSetupData] = useState<SetupInitResponse | null>(null);
-  const [setupTotp, setSetupTotp] = useState('');
-  const [copiedSecret, setCopiedSecret] = useState(false);
 
-  // Login state
-  const [loginStep, setLoginStep] = useState<'password' | 'totp'>('password');
+  // Login / Forgot Password state
+  const [authView, setAuthView] = useState<'login' | 'forgot'>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [challengeToken, setChallengeToken] = useState('');
-  const [totpCode, setTotpCode] = useState('');
-  const [useRecovery, setUseRecovery] = useState(false);
+  const [forgotUsername, setForgotUsername] = useState('');
+  const [forgotRecoveryCode, setForgotRecoveryCode] = useState('');
+  const [forgotNewPassword, setForgotNewPassword] = useState('');
+  const [forgotConfirmPassword, setForgotConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   // Connection & Domain Settings panel
@@ -98,6 +88,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     try {
       const data = await adminApiFetch<AuthStatusResponse>('/api/admin/auth/status');
       setSetupRequired(Boolean(data.setupRequired));
+      setAuthMode(data.authMode === 'env' ? 'env' : 'vault');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to reach admin authentication server.');
     } finally {
@@ -117,7 +108,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     return () => window.clearInterval(id);
   }, [lockoutSec]);
 
-  const handleSetupInit = async (e: React.FormEvent) => {
+  const handleSetupSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     if (setupPassword !== setupConfirmPassword) {
@@ -126,12 +117,19 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     }
     setSubmitting(true);
     try {
-      const data = await adminApiFetch<SetupInitResponse>('/api/admin/auth/setup-init', {
+      const data = await adminApiFetch<{
+        token: string;
+        username: string;
+        expiresAt: number;
+        recoveryCodes: string[];
+      }>('/api/admin/auth/setup-init', {
         method: 'POST',
         body: { username: setupUsername.trim(), password: setupPassword },
       });
-      setSetupData(data);
-      setSetupStep('authenticator');
+      onAuthenticated(
+        { token: data.token, username: data.username, expiresAt: data.expiresAt },
+        data.recoveryCodes
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not initialize Studio Console.');
     } finally {
@@ -139,9 +137,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     }
   };
 
-  const handleSetupComplete = async (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!setupData) return;
+    if (lockoutSec > 0) return;
     setError(null);
     setSubmitting(true);
     try {
@@ -149,38 +147,15 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         token: string;
         username: string;
         expiresAt: number;
-        recoveryCodes: string[];
-      }>('/api/admin/auth/setup-complete', {
-        method: 'POST',
-        body: { setupToken: setupData.setupToken, totpCode: setupTotp.trim() },
-      });
-      onAuthenticated(
-        { token: data.token, username: data.username, expiresAt: data.expiresAt },
-        data.recoveryCodes
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Invalid 6-digit code.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handlePasswordSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (lockoutSec > 0) return;
-    setError(null);
-    setSubmitting(true);
-    try {
-      const data = await adminApiFetch<{
-        requires2FA: boolean;
-        challengeToken: string;
-        username: string;
       }>('/api/admin/auth/login', {
         method: 'POST',
         body: { username: username.trim(), password },
       });
-      setChallengeToken(data.challengeToken);
-      setLoginStep('totp');
+      onAuthenticated({
+        token: data.token,
+        username: data.username,
+        expiresAt: data.expiresAt,
+      });
       setPassword('');
     } catch (err) {
       const apiErr = err as Error & { retryAfterSec?: number; lockedOut?: boolean };
@@ -193,22 +168,26 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     }
   };
 
-  const handleTotpSubmit = async (e: React.FormEvent) => {
+  const handleForgotSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (lockoutSec > 0) return;
     setError(null);
+    if (forgotNewPassword !== forgotConfirmPassword) {
+      setError('New passwords do not match.');
+      return;
+    }
     setSubmitting(true);
     try {
       const data = await adminApiFetch<{
         token: string;
         username: string;
         expiresAt: number;
-      }>('/api/admin/auth/verify-2fa', {
+      }>('/api/admin/auth/forgot-password', {
         method: 'POST',
         body: {
-          challengeToken,
-          code: totpCode.trim(),
-          useRecoveryCode: useRecovery,
+          username: forgotUsername.trim(),
+          recoveryCode: forgotRecoveryCode.trim(),
+          newPassword: forgotNewPassword,
         },
       });
       onAuthenticated({
@@ -221,20 +200,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       if (apiErr.lockedOut && apiErr.retryAfterSec) {
         setLockoutSec(apiErr.retryAfterSec);
       }
-      setError(apiErr.message || 'Verification failed.');
+      setError(apiErr.message || 'Password reset failed.');
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const copySecret = async () => {
-    if (!setupData) return;
-    try {
-      await navigator.clipboard.writeText(setupData.secretRaw);
-      setCopiedSecret(true);
-      window.setTimeout(() => setCopiedSecret(false), 2000);
-    } catch {
-      // ignore clipboard errors
     }
   };
 
@@ -433,10 +401,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             </div>
             <div>
               <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--accent-gold)]">
-                Password + Authenticator 2FA Only
+                Username + Password · Recovery Reset
               </p>
               <h1 className="font-serif-editorial text-2xl sm:text-3xl leading-tight text-[var(--ink-primary)]">
-                {setupRequired ? 'Initialize' : 'Sign in to'}{' '}
+                {setupRequired
+                  ? 'Initialize'
+                  : authView === 'forgot'
+                    ? 'Reset Password for'
+                    : 'Sign in to'}{' '}
                 <span className="italic text-[var(--accent-gold)]">Studio Console.</span>
               </h1>
             </div>
@@ -480,149 +452,95 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           ) : !health.reachable ? (
             <div className="py-6 text-center space-y-3">
               <p className="text-sm text-[var(--ink-muted)]">
-                Cannot connect to the shared backend API at{' '}
-                <span className="font-mono text-[var(--ink-primary)]">
-                  {getApiBaseUrl() || '(same origin)'}
-                </span>
-                . Check that the backend server is running and <code className="font-mono">VITE_API_BASE_URL</code> is configured.
+                {getApiBaseUrl() ? (
+                  <>
+                    Cannot connect to the configured backend API at{' '}
+                    <span className="font-mono text-[var(--ink-primary)]">{getApiBaseUrl()}</span>.
+                    Verify that the backend server is running and{' '}
+                    <code className="font-mono">VITE_API_BASE_URL</code> matches its HTTPS origin.
+                  </>
+                ) : (
+                  <>
+                    Cannot connect to the same-origin backend API at{' '}
+                    <span className="font-mono text-[var(--ink-primary)]">
+                      {typeof window !== 'undefined' ? window.location.origin : '(same origin)'}
+                    </span>
+                    . If the server is waking up from idle, tap Retry in a moment.
+                  </>
+                )}
               </p>
+              {health.reason && (
+                <p className="font-mono text-[11px] text-[var(--ink-muted)]">{health.reason}</p>
+              )}
             </div>
           ) : setupRequired ? (
-            setupStep === 'credentials' ? (
-              <form onSubmit={handleSetupInit} className="space-y-4">
-                <p className="text-sm text-[var(--ink-muted)] leading-relaxed">
-                  First-run setup: create your private admin username and strong password. Next, you
-                  will pair your Authenticator app (Google Authenticator, Authy, 1Password, or Microsoft Authenticator).
-                </p>
-
-                <div>
-                  <label className="block font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--ink-muted)] mb-1.5">
-                    Admin Username
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    minLength={3}
-                    maxLength={40}
-                    value={setupUsername}
-                    onChange={(e) => setSetupUsername(e.target.value)}
-                    placeholder="abhinav"
-                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3.5 py-2.5 text-sm text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--ink-muted)] mb-1.5">
-                    Master Password (10+ chars, letters + number/symbol)
-                  </label>
-                  <input
-                    type="password"
-                    required
-                    minLength={10}
-                    value={setupPassword}
-                    onChange={(e) => setSetupPassword(e.target.value)}
-                    placeholder="Create a strong private password"
-                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3.5 py-2.5 text-sm text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--ink-muted)] mb-1.5">
-                    Confirm Password
-                  </label>
-                  <input
-                    type="password"
-                    required
-                    minLength={10}
-                    value={setupConfirmPassword}
-                    onChange={(e) => setSetupConfirmPassword(e.target.value)}
-                    placeholder="Repeat password"
-                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3.5 py-2.5 text-sm text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full mt-2 inline-flex items-center justify-center gap-2 rounded-full bg-[var(--ink-primary)] text-[var(--bg-page)] px-6 py-3 text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
-                >
-                  {submitting ? 'Generating 2FA Secret...' : 'Continue to Authenticator 2FA'}
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </form>
-            ) : (
-              <form onSubmit={handleSetupComplete} className="space-y-5">
-                <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-page)] p-4 flex flex-col sm:flex-row items-center gap-4">
-                  {setupData?.qrDataUrl && (
-                    <img
-                      src={setupData.qrDataUrl}
-                      alt="Authenticator 2FA QR Code"
-                      className="w-36 h-36 rounded-xl border border-[var(--border-subtle)] bg-white p-1.5 shrink-0"
-                    />
-                  )}
-                  <div className="space-y-2 text-xs text-[var(--ink-muted)] min-w-0">
-                    <p className="text-[var(--ink-primary)] font-medium flex items-center gap-1.5">
-                      <Smartphone className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
-                      Scan in Authenticator App
-                    </p>
-                    <p className="leading-relaxed">
-                      Scan this QR code or enter the manual Base32 setup key below.
-                    </p>
-                    <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-2 flex items-center justify-between gap-2">
-                      <code className="font-mono text-[11px] text-[var(--accent-gold)] break-all">
-                        {setupData?.secretFormatted}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={copySecret}
-                        className="shrink-0 p-1 text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
-                        title="Copy manual secret"
-                      >
-                        {copiedSecret ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--ink-muted)] mb-1.5">
-                    Enter 6-Digit Authenticator Code
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    required
-                    maxLength={8}
-                    value={setupTotp}
-                    onChange={(e) => setSetupTotp(e.target.value)}
-                    placeholder="123 456"
-                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-4 py-3 text-center font-mono text-xl tracking-[0.35em] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
-                  />
-                </div>
-
-                <div className="flex flex-col sm:flex-row gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setSetupStep('credentials')}
-                    className="sm:w-1/3 rounded-full border border-[var(--border-subtle)] px-4 py-3 text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
-                  >
-                    Back
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-full bg-[var(--accent-gold)] text-[#141418] px-6 py-3 text-sm font-semibold hover:opacity-90 disabled:opacity-50"
-                  >
-                    {submitting ? 'Locking Vault...' : 'Activate 2FA & Enter Admin'}
-                  </button>
-                </div>
-              </form>
-            )
-          ) : loginStep === 'password' ? (
-            <form onSubmit={handlePasswordSubmit} className="space-y-4">
+            <form onSubmit={handleSetupSubmit} className="space-y-4">
               <p className="text-sm text-[var(--ink-muted)] leading-relaxed">
-                Step 1 of 2 — Enter your admin username and password. Authenticator verification follows next.
+                First-run setup: create your private admin username and strong password. You will
+                receive 8 one-time recovery codes immediately to use with{' '}
+                <span className="text-[var(--ink-primary)] font-medium">Forgot password?</span> if
+                you ever get locked out.
+              </p>
+
+              <div>
+                <label className="block font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--ink-muted)] mb-1.5">
+                  Admin Username
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={3}
+                  maxLength={40}
+                  value={setupUsername}
+                  onChange={(e) => setSetupUsername(e.target.value)}
+                  placeholder="abhinav"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3.5 py-2.5 text-sm text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--ink-muted)] mb-1.5">
+                  Master Password (10+ chars, letters + number/symbol)
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={10}
+                  value={setupPassword}
+                  onChange={(e) => setSetupPassword(e.target.value)}
+                  placeholder="Create a strong private password"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3.5 py-2.5 text-sm text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--ink-muted)] mb-1.5">
+                  Confirm Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={10}
+                  value={setupConfirmPassword}
+                  onChange={(e) => setSetupConfirmPassword(e.target.value)}
+                  placeholder="Repeat password"
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3.5 py-2.5 text-sm text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full mt-2 inline-flex items-center justify-center gap-2 rounded-full bg-[var(--ink-primary)] text-[var(--bg-page)] px-6 py-3 text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
+              >
+                {submitting ? 'Creating Admin Account...' : 'Create Admin Account'}
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </form>
+          ) : authView === 'login' ? (
+            <form onSubmit={handleLoginSubmit} className="space-y-4">
+              <p className="text-sm text-[var(--ink-muted)] leading-relaxed">
+                Enter your admin username and password to open your private CRM &amp; Portfolio CMS.
               </p>
 
               <div>
@@ -641,9 +559,22 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               </div>
 
               <div>
-                <label className="block font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--ink-muted)] mb-1.5">
-                  Password
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--ink-muted)]">
+                    Password
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotUsername(username);
+                      setError(null);
+                      setAuthView('forgot');
+                    }}
+                    className="text-xs text-[var(--accent-gold)] hover:underline"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
                 <input
                   type="password"
                   required
@@ -661,72 +592,123 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 className="w-full mt-2 inline-flex items-center justify-center gap-2 rounded-full bg-[var(--ink-primary)] text-[var(--bg-page)] px-6 py-3 text-sm font-medium hover:opacity-90 disabled:opacity-50"
               >
                 <Lock className="w-4 h-4" />
-                {submitting ? 'Verifying...' : 'Verify Credentials'}
+                {submitting ? 'Signing in...' : 'Sign In to Studio Console'}
               </button>
             </form>
           ) : (
-            <form onSubmit={handleTotpSubmit} className="space-y-4">
-              <p className="text-sm text-[var(--ink-muted)] leading-relaxed">
-                Step 2 of 2 — Open your Authenticator app and enter the 6-digit code for{' '}
-                <span className="text-[var(--ink-primary)] font-medium">{username}</span>.
-              </p>
+            <form onSubmit={handleForgotSubmit} className="space-y-4">
+              {authMode === 'env' ? (
+                <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-200 leading-relaxed">
+                  Admin credentials are currently managed by environment variables (
+                  <code className="font-mono">ADMIN_USERNAME</code> and{' '}
+                  <code className="font-mono">ADMIN_PASSWORD</code>). Update{' '}
+                  <code className="font-mono">ADMIN_PASSWORD</code> in your hosting Secrets panel
+                  and redeploy to reset your password.
+                </div>
+              ) : (
+                <>
+                  <p className="text-sm text-[var(--ink-muted)] leading-relaxed">
+                    Reset your password using one of the 8 one-time recovery codes saved during
+                    setup. Each code works once.
+                  </p>
 
-              <div>
-                <label className="block font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--ink-muted)] mb-1.5">
-                  {useRecovery ? 'One-Time Recovery Code (XXXX-XXXX)' : '6-Digit Authenticator Code'}
-                </label>
-                <input
-                  type="text"
-                  inputMode={useRecovery ? 'text' : 'numeric'}
-                  autoComplete="one-time-code"
-                  required
-                  value={totpCode}
-                  onChange={(e) => setTotpCode(e.target.value)}
-                  placeholder={useRecovery ? 'ABCD-1234' : '123456'}
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-4 py-3 text-center font-mono text-xl tracking-[0.3em] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
-                />
-              </div>
+                  <div>
+                    <label className="block font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--ink-muted)] mb-1.5">
+                      Admin Username
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      autoComplete="username"
+                      value={forgotUsername}
+                      onChange={(e) => setForgotUsername(e.target.value)}
+                      placeholder="Enter admin username"
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3.5 py-2.5 text-sm text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--ink-muted)] mb-1.5">
+                      One-Time Recovery Code (XXXX-XXXX)
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      autoComplete="one-time-code"
+                      value={forgotRecoveryCode}
+                      onChange={(e) => setForgotRecoveryCode(e.target.value)}
+                      placeholder="ABCD-1234"
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-4 py-2.5 text-center font-mono text-base tracking-[0.2em] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--ink-muted)] mb-1.5">
+                      New Password (10+ chars, letters + number/symbol)
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      minLength={10}
+                      autoComplete="new-password"
+                      value={forgotNewPassword}
+                      onChange={(e) => setForgotNewPassword(e.target.value)}
+                      placeholder="Create a new strong password"
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3.5 py-2.5 text-sm text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--ink-muted)] mb-1.5">
+                      Confirm New Password
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      minLength={10}
+                      autoComplete="new-password"
+                      value={forgotConfirmPassword}
+                      onChange={(e) => setForgotConfirmPassword(e.target.value)}
+                      placeholder="Repeat new password"
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3.5 py-2.5 text-sm text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={submitting || lockoutSec > 0}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[var(--accent-gold)] text-[#141418] px-6 py-3 text-sm font-semibold hover:opacity-90 disabled:opacity-50"
+                  >
+                    <KeyRound className="w-4 h-4" />
+                    {submitting ? 'Resetting Password...' : 'Reset Password & Sign In'}
+                  </button>
+
+                  <p className="text-[11px] text-[var(--ink-muted)] leading-relaxed">
+                    Lost all recovery codes? Delete <code className="font-mono">.data/admin-auth.json</code>{' '}
+                    on the server (or set <code className="font-mono">ADMIN_USERNAME</code> and{' '}
+                    <code className="font-mono">ADMIN_PASSWORD</code> in server Secrets) and redeploy.
+                  </p>
+                </>
+              )}
 
               <button
-                type="submit"
-                disabled={submitting || lockoutSec > 0}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[var(--accent-gold)] text-[#141418] px-6 py-3 text-sm font-semibold hover:opacity-90 disabled:opacity-50"
+                type="button"
+                onClick={() => {
+                  setAuthView('login');
+                  setError(null);
+                }}
+                className="w-full inline-flex items-center justify-center gap-1.5 pt-1 text-xs text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
               >
-                <KeyRound className="w-4 h-4" />
-                {submitting ? 'Verifying 2FA...' : 'Unlock Studio Console'}
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Back to Sign In
               </button>
-
-              <div className="flex items-center justify-between pt-1 text-xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLoginStep('password');
-                    setTotpCode('');
-                    setError(null);
-                  }}
-                  className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
-                >
-                  Change account
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUseRecovery((prev) => !prev);
-                    setTotpCode('');
-                    setError(null);
-                  }}
-                  className="text-[var(--accent-gold)] hover:underline"
-                >
-                  {useRecovery ? 'Use 6-digit Authenticator code' : 'Use one-time recovery code'}
-                </button>
-              </div>
             </form>
           )}
         </div>
       </div>
 
       <div className="max-w-5xl w-full mx-auto text-center font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--ink-muted)]">
-        Password + RFC 6238 TOTP · Rate-Limited Lockout · Connected to Shared CMS Backend
+        Username + Password · Recovery Code Reset · Rate-Limited Lockout · Connected to Shared CMS Backend
       </div>
     </div>
   );

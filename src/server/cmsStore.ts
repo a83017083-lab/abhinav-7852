@@ -26,8 +26,8 @@ import {
 export interface StoredAdminAuth {
   username: string;
   passwordHash: string;
-  totpSecret: string;
-  lastUsedTotpStep: number | null;
+  totpSecret?: string;
+  lastUsedTotpStep?: number | null;
   recoveryCodeHashes: string[];
   createdAt: string;
   updatedAt: string;
