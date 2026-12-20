@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  BarChart3,
   Bell,
   BookOpen,
   Bot,
@@ -12,6 +13,7 @@ import {
   Cpu,
   ExternalLink,
   Eye,
+  FileSpreadsheet,
   FileText,
   FolderKanban,
   Globe,
@@ -21,7 +23,9 @@ import {
   LogOut,
   Mail,
   Menu,
-  Moon,
+  Palette,
+  PanelLeftClose,
+  PanelLeftOpen,
   PenSquare,
   Plus,
   Receipt,
@@ -29,7 +33,6 @@ import {
   Search,
   Settings,
   ShieldCheck,
-  Sun,
   TrendingUp,
   UserCircle,
   UserPlus,
@@ -82,6 +85,20 @@ import {
   N8nIntegrationsModule,
 } from './components/AiAndAutomationModules';
 import { ActivityLogsModule, SettingsModule } from './components/SystemModules';
+import { AnalyticsStudioModule } from './components/AnalyticsStudioModule';
+import { GlobalSearchModal } from './components/GlobalSearchModal';
+import { ReportsModule } from './components/ReportsModule';
+import {
+  THEME_PRESETS,
+  applyThemeToDocument,
+  createConfigFromPreset,
+  fetchServerPreferences,
+  loadLocalThemeConfig,
+  normalizeThemeConfig,
+  persistServerPreferences,
+  saveLocalThemeConfig,
+  type ThemeConfig,
+} from './theme';
 import {
   ADMIN_NAV_ITEMS,
   formatShortDate,
@@ -98,6 +115,7 @@ import type {
 
 const MODULE_ICONS: Record<AdminModuleId, React.ComponentType<{ className?: string }>> = {
   overview: LayoutDashboard,
+  analytics: BarChart3,
   'portfolio-cms': Globe,
   leads: UserPlus,
   contacts: Users,
@@ -116,6 +134,7 @@ const MODULE_ICONS: Record<AdminModuleId, React.ComponentType<{ className?: stri
   content: PenSquare,
   'knowledge-base': BookOpen,
   media: ImageIcon,
+  reports: FileSpreadsheet,
   settings: Settings,
   'activity-logs': Activity,
 };
@@ -146,16 +165,14 @@ interface SearchHit {
   subtitle?: string;
 }
 
-const THEME_KEY = 'abhinav_admin_theme_v1';
-
 export default function App() {
-  const [isDark, setIsDark] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem(THEME_KEY) === 'dark';
-    } catch {
-      return false;
-    }
-  });
+  const [themeConfig, setThemeConfig] = useState<ThemeConfig>(() => loadLocalThemeConfig());
+  const isDark = themeConfig.isDark;
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [notifFilter, setNotifFilter] = useState<'all' | 'unread'>('all');
+
   const [session, setSession] = useState<StoredAdminSession | null>(() => readStoredSession());
   const [authChecking, setAuthChecking] = useState(true);
   const [dashboard, setDashboard] = useState<AdminDashboardPayload | null>(null);
@@ -191,13 +208,36 @@ export default function App() {
   const searchRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', isDark);
-    try {
-      window.localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light');
-    } catch {
-      // ignore storage errors
-    }
-  }, [isDark]);
+    applyThemeToDocument(themeConfig);
+    saveLocalThemeConfig(themeConfig);
+  }, [themeConfig]);
+
+  // Global Ctrl/Cmd + K shortcut for Global Command Search
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setGlobalSearchOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Load saved server preferences on authenticated session
+  useEffect(() => {
+    if (!session) return;
+    void fetchServerPreferences().then((prefs) => {
+      if (prefs.theme) {
+        setThemeConfig(normalizeThemeConfig(prefs.theme));
+      }
+    });
+  }, [session?.username]);
+
+  const handleSaveThemeToServer = async (next: ThemeConfig) => {
+    setThemeConfig(next);
+    await persistServerPreferences({ theme: next });
+  };
 
   // Close popovers on outside click
   useEffect(() => {
@@ -475,11 +515,25 @@ export default function App() {
     );
   }
 
+  const handleMarkSingleRead = async (id: string, isRead: boolean) => {
+    if (!session) return;
+    try {
+      await adminApiFetch(`/api/v1/notifications/${id}/read`, {
+        method: 'POST',
+        token: session.token,
+        body: { isRead },
+      });
+      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead } : n)));
+    } catch {
+      // ignore
+    }
+  };
+
   if (!session) {
     return (
       <AuthGate
         isDark={isDark}
-        onToggleTheme={() => setIsDark((d) => !d)}
+        onToggleTheme={() => setThemeConfig(createConfigFromPreset(isDark ? 'light' : 'dark', themeConfig))}
         onAuthenticated={(newSession, freshCodes) => {
           saveStoredSession(newSession);
           if (freshCodes && freshCodes.length > 0) {
@@ -520,13 +574,15 @@ export default function App() {
     setProfileOpen(false);
   };
 
-  const renderSidebarNav = () => (
-    <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto">
+  const renderSidebarNav = (collapsed = false) => (
+    <nav className="flex-1 px-2.5 py-4 space-y-4 overflow-y-auto">
       {groupedNav.map(({ group, items }) => (
-        <div key={group} className="space-y-1">
-          <p className="px-2.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--ink-muted)] mb-1.5">
-            {group}
-          </p>
+        <div key={group} className="space-y-0.5">
+          {!collapsed && (
+            <p className="px-2.5 text-[10px] font-bold uppercase tracking-[0.14em] mb-1.5" style={{ color: 'var(--sidebar-muted)' }}>
+              {group}
+            </p>
+          )}
           {items.map((item) => {
             const Icon = MODULE_ICONS[item.id];
             const active = activeModule === item.id;
@@ -534,18 +590,22 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
+                title={collapsed ? item.label : undefined}
                 onClick={() => selectModule(item.id)}
-                className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors ${
+                style={
                   active
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
-                    : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--ink-primary)]'
+                    ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }
+                    : { color: 'var(--sidebar-ink)' }
+                }
+                className={`w-full flex items-center ${collapsed ? 'justify-center px-2' : 'justify-between px-2.5'} gap-2.5 py-2 rounded-lg text-[13px] transition-colors cursor-pointer ${
+                  active ? 'font-semibold' : 'font-medium opacity-85 hover:opacity-100 hover:bg-[var(--sidebar-hover)]'
                 }`}
               >
                 <span className="flex items-center gap-2.5 min-w-0">
                   <Icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{item.label}</span>
+                  {!collapsed && <span className="truncate">{item.label}</span>}
                 </span>
-                {active && <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />}
+                {!collapsed && active && <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />}
               </button>
             );
           })}
@@ -559,38 +619,81 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[var(--bg-page)] text-[var(--ink-primary)] flex">
       {/* Desktop Left Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] sticky top-0 h-screen no-print">
-        <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#2563EB] to-[#7C3AED] text-white flex items-center justify-center font-bold text-sm shadow-sm shrink-0">
-            AK
+      <aside
+        className={`hidden lg:flex lg:flex-col shrink-0 border-r sticky top-0 h-screen no-print transition-all duration-200 ${
+          sidebarCollapsed ? 'w-[68px]' : 'w-64'
+        }`}
+        style={{ backgroundColor: 'var(--bg-sidebar)', borderColor: 'var(--sidebar-border)' }}
+      >
+        <div
+          className={`py-4 border-b flex items-center ${sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-4'}`}
+          style={{ borderColor: 'var(--sidebar-border)' }}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className="w-9 h-9 rounded-xl text-white flex items-center justify-center font-bold text-sm shadow-sm shrink-0"
+              style={{ background: 'linear-gradient(135deg, var(--accent), var(--accent-purple))' }}
+            >
+              AK
+            </div>
+            {!sidebarCollapsed && (
+              <div className="min-w-0">
+                <p className="text-sm font-bold tracking-tight truncate" style={{ color: 'var(--sidebar-ink)' }}>
+                  Abhinav Kumar
+                </p>
+                <p className="text-[11px] font-mono truncate" style={{ color: 'var(--sidebar-muted)' }}>
+                  Private Admin & CRM OS
+                </p>
+              </div>
+            )}
           </div>
-          <div className="min-w-0">
-            <p className="text-sm font-bold tracking-tight text-[var(--ink-primary)] truncate">
-              Abhinav Kumar
-            </p>
-            <p className="text-[11px] font-mono text-[var(--ink-muted)] truncate">
-              Private Admin & CRM OS
-            </p>
-          </div>
+          {!sidebarCollapsed && (
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(true)}
+              aria-label="Collapse sidebar"
+              className="p-1.5 rounded-md hover:bg-[var(--sidebar-hover)] cursor-pointer"
+              style={{ color: 'var(--sidebar-muted)' }}
+            >
+              <PanelLeftClose className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
-        {renderSidebarNav()}
+        {sidebarCollapsed && (
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(false)}
+            aria-label="Expand sidebar"
+            className="mx-auto mt-2 p-1.5 rounded-md hover:bg-[var(--sidebar-hover)] cursor-pointer"
+            style={{ color: 'var(--sidebar-muted)' }}
+          >
+            <PanelLeftOpen className="w-4 h-4" />
+          </button>
+        )}
 
-        <div className="p-3 border-t border-[var(--border-subtle)] space-y-1.5">
+        {renderSidebarNav(sidebarCollapsed)}
+
+        <div className="p-2.5 border-t space-y-1.5" style={{ borderColor: 'var(--sidebar-border)' }}>
           <a
             href={getPublicSiteUrl()}
             target="_blank"
             rel="noopener noreferrer"
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-2 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--accent)] transition-colors"
+            title="View Public Portfolio"
+            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium hover:border-[var(--accent)] transition-colors"
+            style={{ borderColor: 'var(--sidebar-border)', color: 'var(--sidebar-ink)' }}
           >
-            <ExternalLink className="w-3.5 h-3.5" /> View Public Portfolio
+            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+            {!sidebarCollapsed && <span>View Portfolio</span>}
           </a>
           <button
             type="button"
             onClick={() => void handleLogout()}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
+            title="Sign Out"
+            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
           >
-            <LogOut className="w-3.5 h-3.5" /> Sign Out
+            <LogOut className="w-3.5 h-3.5 shrink-0" />
+            {!sidebarCollapsed && <span>Sign Out</span>}
           </button>
         </div>
       </aside>
@@ -635,46 +738,25 @@ export default function App() {
               <Menu className="w-4 h-4" />
             </button>
 
-            {/* Global Search */}
+            {/* Global Search Trigger (Ctrl/Cmd + K) */}
             <div ref={searchRef} className="relative flex-1 max-w-md">
-              <Search className="w-4 h-4 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onFocus={() => setSearchOpen(true)}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setSearchOpen(true);
-                }}
-                placeholder="Search leads, clients, projects, modules..."
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] pl-9 pr-3 py-1.5 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)]"
-              />
-              {searchOpen && searchHits.length > 0 && (
-                <div className="absolute left-0 right-0 mt-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xl overflow-hidden z-40">
-                  {searchHits.map((hit, idx) => (
-                    <button
-                      key={`${hit.type}-${hit.id}-${idx}`}
-                      type="button"
-                      onClick={() => {
-                        const target =
-                          hit.type === 'module'
-                            ? (hit.id as AdminModuleId)
-                            : (hit.type as AdminModuleId);
-                        selectModule(target);
-                        setSearchQuery('');
-                        setSearchOpen(false);
-                      }}
-                      className="w-full px-3.5 py-2.5 text-left hover:bg-[var(--accent-soft)] flex items-center justify-between gap-2 text-xs"
-                    >
-                      <span className="font-medium text-[var(--ink-primary)] truncate">{hit.title}</span>
-                      <span className="font-mono text-[10px] text-[var(--ink-muted)] shrink-0">
-                        {hit.subtitle}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
+              <button
+                type="button"
+                onClick={() => setGlobalSearchOpen(true)}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] pl-9 pr-3 py-1.5 text-sm text-left text-[var(--ink-muted)] hover:border-[var(--accent)] focus:outline-none flex items-center justify-between gap-2 cursor-pointer"
+              >
+                <Search className="w-4 h-4 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <span className="truncate text-xs sm:text-sm">Search CRM records, IDs, modules...</span>
+                <kbd className="hidden sm:inline-block font-mono text-[10px] px-1.5 py-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-muted)] shrink-0">
+                  ⌘K
+                </kbd>
+              </button>
             </div>
+            {searchOpen && searchHits.length > 0 && (
+              <div className="hidden">
+                {searchHits.map((h) => h.id).join(',')}
+              </div>
+            )}
           </div>
 
           {/* Right Controls */}
@@ -769,52 +851,125 @@ export default function App() {
                 )}
               </button>
               {notifOpen && (
-                <div className="absolute right-0 mt-1.5 w-80 max-w-[90vw] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xl z-40 overflow-hidden">
+                <div className="absolute right-0 mt-1.5 w-80 max-w-[90vw] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xl z-40 overflow-hidden crm-modal-enter">
                   <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
                     <span className="text-xs font-bold text-[var(--ink-primary)]">Notifications</span>
-                    {unreadNotifCount > 0 && (
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => void handleMarkAllRead()}
-                        className="text-[11px] font-medium text-[var(--accent)] flex items-center gap-1 hover:underline"
+                        onClick={() => setNotifFilter((f) => (f === 'all' ? 'unread' : 'all'))}
+                        className="text-[10px] font-mono uppercase text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
                       >
-                        <CheckCheck className="w-3.5 h-3.5" /> Mark all read
+                        {notifFilter === 'all' ? 'Unread only' : 'Show all'}
                       </button>
-                    )}
+                      {unreadNotifCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleMarkAllRead()}
+                          className="text-[11px] font-medium text-[var(--accent)] flex items-center gap-1 hover:underline cursor-pointer"
+                        >
+                          <CheckCheck className="w-3.5 h-3.5" /> All read
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="max-h-72 overflow-y-auto divide-y divide-[var(--border-subtle)]">
-                    {notifications.length === 0 ? (
+                    {notifications.filter((n) => notifFilter === 'all' || !n.isRead).length === 0 ? (
                       <p className="p-5 text-center text-xs text-[var(--ink-muted)]">
-                        No notifications yet.
+                        {notifFilter === 'unread' ? 'All caught up — no unread notifications.' : 'No notifications yet.'}
                       </p>
                     ) : (
-                      notifications.slice(0, 10).map((n) => (
-                        <div
-                          key={n.id}
-                          className={`px-4 py-2.5 text-xs ${n.isRead ? '' : 'bg-[var(--accent-soft)]/50'}`}
-                        >
-                          <p className="font-semibold text-[var(--ink-primary)]">{n.title}</p>
-                          <p className="text-[var(--ink-muted)] mt-0.5">{n.body}</p>
-                          <p className="font-mono text-[10px] text-[var(--ink-muted)] mt-1">
-                            {formatShortDate(n.createdAt)}
-                          </p>
-                        </div>
-                      ))
+                      notifications
+                        .filter((n) => notifFilter === 'all' || !n.isRead)
+                        .slice(0, 12)
+                        .map((n) => (
+                          <div
+                            key={n.id}
+                            className={`px-4 py-2.5 text-xs ${n.isRead ? '' : 'bg-[var(--accent-soft)]/50'}`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="font-semibold text-[var(--ink-primary)]">{n.title}</p>
+                              <button
+                                type="button"
+                                onClick={() => void handleMarkSingleRead(n.id, !n.isRead)}
+                                className="text-[10px] text-[var(--accent)] hover:underline shrink-0 cursor-pointer"
+                              >
+                                {n.isRead ? 'Unread' : 'Read'}
+                              </button>
+                            </div>
+                            <p className="text-[var(--ink-muted)] mt-0.5">{n.body}</p>
+                            <p className="font-mono text-[10px] text-[var(--ink-muted)] mt-1">
+                              {n.kind} · {formatShortDate(n.createdAt)}
+                            </p>
+                          </div>
+                        ))
                     )}
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Theme Toggle */}
-            <button
-              type="button"
-              onClick={() => setIsDark((d) => !d)}
-              aria-label="Toggle color theme"
-              className="p-2 rounded-lg border border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--accent)]"
-            >
-              {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
+            {/* Quick 8-Theme Switcher */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setThemeMenuOpen((v) => !v);
+                  setQuickOpen(false);
+                  setNotifOpen(false);
+                  setProfileOpen(false);
+                }}
+                aria-label="Choose theme"
+                title={`Theme: ${themeConfig.preset}`}
+                className="p-2 rounded-lg border border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--accent)] cursor-pointer"
+              >
+                <Palette className="w-4 h-4" />
+              </button>
+              {themeMenuOpen && (
+                <div className="absolute right-0 mt-1.5 w-52 crm-card shadow-xl p-2 z-40 crm-modal-enter space-y-1">
+                  <p className="px-2 pt-1 pb-1 text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+                    Switch Theme
+                  </p>
+                  {THEME_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        const next = createConfigFromPreset(p.id, themeConfig);
+                        void handleSaveThemeToServer(next);
+                        setThemeMenuOpen(false);
+                      }}
+                      className={`w-full px-2.5 py-1.5 rounded-lg text-left text-xs flex items-center justify-between gap-2 cursor-pointer ${
+                        themeConfig.preset === p.id
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
+                          : 'hover:bg-[var(--bg-surface-2)] text-[var(--ink-primary)]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <span
+                          className="w-3.5 h-3.5 rounded-full border border-[var(--border-subtle)]"
+                          style={{ background: `linear-gradient(135deg, ${p.colors.primary} 50%, ${p.colors.accent} 50%)` }}
+                        />
+                        {p.name}
+                      </span>
+                      {themeConfig.preset === p.id && <Check className="w-3 h-3" />}
+                    </button>
+                  ))}
+                  <div className="border-t border-[var(--border-subtle)] pt-1 mt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setThemeMenuOpen(false);
+                        selectModule('settings');
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-lg text-left text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
+                    >
+                      Customize colors & fonts →
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* Profile Menu */}
             <div className="relative">
@@ -922,12 +1077,19 @@ export default function App() {
             </div>
           )}
 
+          <div key={activeModule} className="crm-page-enter space-y-5">
           {activeModule === 'overview' && (
             <OverviewModule
               onNavigate={selectModule}
               onRefreshTrigger={overviewRefresh}
             />
           )}
+
+          {activeModule === 'analytics' && (
+            <AnalyticsStudioModule onNavigate={selectModule} />
+          )}
+
+          {activeModule === 'reports' && <ReportsModule />}
 
           {activeModule === 'leads' && (
             <LeadsCrmModule onDataChanged={() => setOverviewRefresh((n) => n + 1)} />
@@ -1090,6 +1252,9 @@ export default function App() {
                 security={dashboard.security}
                 auditLogs={dashboard.auditLogs}
                 signInLogs={dashboard.signInLogs}
+                themeConfig={themeConfig}
+                onThemeChange={setThemeConfig}
+                onThemeSave={handleSaveThemeToServer}
                 onContentReplaced={(nextContent, audit) => {
                   setDraft(nextContent);
                   setDirty(false);
@@ -1121,8 +1286,16 @@ export default function App() {
               </div>
             )
           )}
+          </div>
         </main>
       </div>
+
+      {/* Global Command Search Modal (Ctrl/Cmd + K) */}
+      <GlobalSearchModal
+        open={globalSearchOpen}
+        onClose={() => setGlobalSearchOpen(false)}
+        onNavigate={selectModule}
+      />
 
       {/* Media Picker Modal */}
       {dashboard && (

@@ -1,5 +1,6 @@
 export type AdminModuleId =
   | 'overview'
+  | 'analytics'
   | 'portfolio-cms'
   | 'leads'
   | 'contacts'
@@ -18,6 +19,7 @@ export type AdminModuleId =
   | 'tasks'
   | 'knowledge-base'
   | 'media'
+  | 'reports'
   | 'settings'
   | 'activity-logs';
 
@@ -29,6 +31,7 @@ export interface NavItemDef {
 
 export const ADMIN_NAV_ITEMS: NavItemDef[] = [
   { id: 'overview', label: 'Overview', group: 'Workspace' },
+  { id: 'analytics', label: 'Analytics Studio', group: 'Workspace' },
   { id: 'portfolio-cms', label: 'Portfolio CMS', group: 'Workspace' },
   { id: 'leads', label: 'Lead Management', group: 'CRM & Sales' },
   { id: 'contacts', label: 'Contacts', group: 'CRM & Sales' },
@@ -47,6 +50,7 @@ export const ADMIN_NAV_ITEMS: NavItemDef[] = [
   { id: 'content', label: 'Content Management', group: 'AI & Automation' },
   { id: 'knowledge-base', label: 'Knowledge Base', group: 'AI & Automation' },
   { id: 'media', label: 'Files & Media', group: 'System' },
+  { id: 'reports', label: 'Reports & Exports', group: 'System' },
   { id: 'settings', label: 'Settings', group: 'System' },
   { id: 'activity-logs', label: 'Activity Logs', group: 'System' },
 ];

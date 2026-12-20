@@ -1,8 +1,23 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 import { and, desc, eq, ilike, isNull, or, sql } from 'drizzle-orm';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { Router } from 'express';
 import { z } from 'zod';
+import {
+  buildActivityHeatmap,
+  buildCumulativeSeries,
+  buildDistribution,
+  buildSparkline,
+  buildTimeSeries,
+  computeDelta,
+  isInRange,
+  resolveDateRange,
+  rowsToCsv,
+  sanitizePreferences,
+  type AdminPreferencesPayload,
+} from './analyticsHelpers.ts';
 import { db } from '../db/index.ts';
 import {
   activityLogs,
@@ -283,39 +298,718 @@ export function createCrmV1Router(deps: {
   });
 
   // ===========================================================================
-  // 2. GLOBAL SEARCH
+  // 1B. ADVANCED ANALYTICS (16 real-data KPIs + all chart series)
+  // ===========================================================================
+  router.get('/analytics', requireAdmin, async (req, res) => {
+    try {
+      const preset = typeof req.query.preset === 'string' ? req.query.preset : '30d';
+      const from = typeof req.query.from === 'string' ? req.query.from : null;
+      const to = typeof req.query.to === 'string' ? req.query.to : null;
+      const range = resolveDateRange(preset, from, to);
+
+      const [
+        allLeads,
+        allClients,
+        allDeals,
+        allProjects,
+        allTasks,
+        allMeetings,
+        allInvoices,
+        allLogs,
+        allWebhookEvents,
+      ] = await Promise.all([
+        db.select().from(leads).where(isNull(leads.deletedAt)),
+        db.select().from(clients).where(isNull(clients.deletedAt)),
+        db.select().from(deals).where(isNull(deals.deletedAt)),
+        db.select().from(projects).where(isNull(projects.deletedAt)),
+        db.select().from(tasks).where(isNull(tasks.deletedAt)),
+        db.select().from(meetings),
+        db.select().from(invoices).where(isNull(invoices.deletedAt)),
+        db.select().from(activityLogs).orderBy(desc(activityLogs.createdAt)).limit(1000),
+        db.select().from(webhookEvents).orderBy(desc(webhookEvents.createdAt)).limit(500),
+      ]);
+
+      const inCur = (d: Date | string | null | undefined) => isInRange(d, range.start, range.end);
+      const inPrev = (d: Date | string | null | undefined) => isInRange(d, range.prevStart, range.prevEnd);
+
+      const curLeads = allLeads.filter((l) => inCur(l.createdAt));
+      const prevLeads = allLeads.filter((l) => inPrev(l.createdAt));
+      const curNewLeads = curLeads.filter((l) => l.status === 'new').length;
+      const prevNewLeads = prevLeads.filter((l) => l.status === 'new').length;
+      const curQualified = curLeads.filter((l) => ['qualified', 'discovery', 'proposal_sent', 'negotiation', 'won'].includes(l.status)).length;
+      const prevQualified = prevLeads.filter((l) => ['qualified', 'discovery', 'proposal_sent', 'negotiation', 'won'].includes(l.status)).length;
+      const curConverted = curLeads.filter((l) => Boolean(l.convertedClientId) || l.status === 'won').length;
+      const prevConverted = prevLeads.filter((l) => Boolean(l.convertedClientId) || l.status === 'won').length;
+
+      const curClients = allClients.filter((c) => inCur(c.createdAt));
+      const prevClients = allClients.filter((c) => inPrev(c.createdAt));
+      const activeClientsNow = allClients.filter((c) => c.status === 'active').length;
+      const activeClientsPrev = allClients.filter((c) => c.status === 'active' && c.createdAt <= range.prevEnd).length;
+
+      const curDeals = allDeals.filter((d) => inCur(d.createdAt));
+      const prevDeals = allDeals.filter((d) => inPrev(d.createdAt));
+      const curWonDeals = curDeals.filter((d) => d.stage === 'won').length;
+      const prevWonDeals = prevDeals.filter((d) => d.stage === 'won').length;
+      const curLostDeals = curDeals.filter((d) => d.stage === 'lost').length;
+      const prevLostDeals = prevDeals.filter((d) => d.stage === 'lost').length;
+
+      const curConvRate = curLeads.length > 0 ? Math.round((curConverted / curLeads.length) * 1000) / 10 : 0;
+      const prevConvRate = prevLeads.length > 0 ? Math.round((prevConverted / prevLeads.length) * 1000) / 10 : 0;
+
+      const isPaid = (inv: (typeof allInvoices)[number]) => inv.paymentStatus === 'paid';
+      const isPending = (inv: (typeof allInvoices)[number]) =>
+        ['sent', 'pending_verification', 'overdue'].includes(inv.paymentStatus);
+      const revDate = (inv: (typeof allInvoices)[number]) => inv.paidAt || inv.issueDate || inv.createdAt;
+
+      const curRevenue = allInvoices
+        .filter((inv) => isPaid(inv) && inCur(revDate(inv)))
+        .reduce((s, inv) => s + Number(inv.total || 0), 0);
+      const prevRevenue = allInvoices
+        .filter((inv) => isPaid(inv) && inPrev(revDate(inv)))
+        .reduce((s, inv) => s + Number(inv.total || 0), 0);
+
+      const curPendingPayments = allInvoices
+        .filter((inv) => isPending(inv))
+        .reduce((s, inv) => s + Number(inv.total || 0), 0);
+      const prevPendingPayments = allInvoices
+        .filter((inv) => isPending(inv) && inv.createdAt <= range.prevEnd)
+        .reduce((s, inv) => s + Number(inv.total || 0), 0);
+
+      const activeProjectsNow = allProjects.filter((p) => ['planning', 'in_progress', 'review'].includes(p.status)).length;
+      const activeProjectsPrev = allProjects.filter(
+        (p) => ['planning', 'in_progress', 'review'].includes(p.status) && p.createdAt <= range.prevEnd
+      ).length;
+      const curCompletedProjects = allProjects.filter((p) => p.status === 'completed' && inCur(p.updatedAt)).length;
+      const prevCompletedProjects = allProjects.filter((p) => p.status === 'completed' && inPrev(p.updatedAt)).length;
+
+      const pendingTasksNow = allTasks.filter((t) => t.status !== 'completed' && t.status !== 'cancelled').length;
+      const pendingTasksPrev = allTasks.filter(
+        (t) => t.status !== 'completed' && t.status !== 'cancelled' && t.createdAt <= range.prevEnd
+      ).length;
+
+      const now = new Date();
+      const upcomingMeetingsNow = allMeetings.filter((m) => m.status === 'scheduled' && m.scheduledAt >= now).length;
+      const meetingsInPrev = allMeetings.filter((m) => m.status === 'scheduled' && inPrev(m.scheduledAt)).length;
+
+      // Time series
+      const leadsOverTime = buildTimeSeries(allLeads, (l) => l.createdAt, () => 1, range);
+      const leadGrowth = buildCumulativeSeries(leadsOverTime);
+      const revenueOverTime = buildTimeSeries(
+        allInvoices.filter(isPaid),
+        revDate,
+        (inv) => Number(inv.total || 0),
+        range
+      );
+      const revenueGrowth = buildCumulativeSeries(revenueOverTime);
+      const clientGrowthSeries = buildTimeSeries(allClients, (c) => c.createdAt, () => 1, range);
+      const cumulativeClientGrowth = buildCumulativeSeries(clientGrowthSeries);
+      const dealsWonOverTime = buildTimeSeries(
+        allDeals.filter((d) => d.stage === 'won'),
+        (d) => d.updatedAt || d.createdAt,
+        () => 1,
+        range
+      );
+      const dealsCreatedOverTime = buildTimeSeries(allDeals, (d) => d.createdAt, () => 1, range);
+      const projectsCompletedOverTime = buildTimeSeries(
+        allProjects.filter((p) => p.status === 'completed'),
+        (p) => p.updatedAt || p.createdAt,
+        () => 1,
+        range
+      );
+      const tasksCompletedOverTime = buildTimeSeries(
+        allTasks.filter((t) => t.status === 'completed'),
+        (t) => t.completedAt || t.updatedAt,
+        () => 1,
+        range
+      );
+      const activityTimestamps = [
+        ...allLogs.map((a) => a.createdAt),
+        ...allLeads.map((l) => l.createdAt),
+        ...allTasks.map((t) => t.createdAt),
+        ...allDeals.map((d) => d.createdAt),
+      ];
+      const activityOverTime = buildTimeSeries(
+        activityTimestamps.map((at) => ({ at })),
+        (x) => x.at,
+        () => 1,
+        range
+      );
+
+      // Distributions (scoped to selected range where time-bound, else full active records for status snapshots)
+      const leadsForDist = curLeads.length > 0 ? curLeads : allLeads;
+      const dealsForDist = curDeals.length > 0 ? curDeals : allDeals;
+      const leadsBySource = buildDistribution(leadsForDist, (l) => (l.source || 'manual').replace(/_/g, ' '));
+      const leadsByStatus = LEAD_STAGES.map((stage) => ({
+        label: stage.replace(/_/g, ' '),
+        key: stage,
+        count: leadsForDist.filter((l) => l.status === stage).length,
+        value: leadsForDist.filter((l) => l.status === stage).length,
+      }));
+      const dealsByStage = DEAL_STAGES.map((stage) => {
+        const subset = dealsForDist.filter((d) => d.stage === stage);
+        return {
+          label: stage.replace(/_/g, ' '),
+          key: stage,
+          count: subset.length,
+          value: Math.round(subset.reduce((s, d) => s + Number(d.estimatedValue || 0), 0) * 100) / 100,
+        };
+      });
+      const projectsByStatus = PROJECT_STATUSES.map((st) => ({
+        label: st.replace(/_/g, ' '),
+        key: st,
+        count: allProjects.filter((p) => p.status === st).length,
+        value: allProjects.filter((p) => p.status === st).length,
+      }));
+      const clientCategories = buildDistribution(allClients, (c) => c.industry || 'General');
+      const revenueByService = buildDistribution(
+        allDeals.filter((d) => d.stage === 'won'),
+        (d) => d.serviceType || 'Consulting',
+        (d) => Number(d.estimatedValue || 0)
+      );
+      const performanceByService = buildDistribution(
+        allLeads,
+        (l) => l.requiredService || 'General Inquiry',
+        () => 1
+      );
+
+      // Monthly revenue (last 6 months or year)
+      const monthlyRevenueMap = new Map<string, { paid: number; pending: number }>();
+      const monthCursor = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5, 1));
+      for (let i = 0; i < 6; i++) {
+        const mk = `${monthCursor.getUTCFullYear()}-${String(monthCursor.getUTCMonth() + 1).padStart(2, '0')}`;
+        monthlyRevenueMap.set(mk, { paid: 0, pending: 0 });
+        monthCursor.setUTCMonth(monthCursor.getUTCMonth() + 1, 1);
+      }
+      for (const inv of allInvoices) {
+        const dt = new Date(revDate(inv));
+        const mk = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+        const slot = monthlyRevenueMap.get(mk);
+        if (!slot) continue;
+        if (isPaid(inv)) slot.paid += Number(inv.total || 0);
+        else if (isPending(inv)) slot.pending += Number(inv.total || 0);
+      }
+      const revenueByMonth = Array.from(monthlyRevenueMap.entries()).map(([key, vals]) => {
+        const [y, m] = key.split('-').map(Number);
+        const label = new Date(Date.UTC(y, (m || 1) - 1, 1)).toLocaleDateString('en-US', {
+          month: 'short',
+          timeZone: 'UTC',
+        });
+        return {
+          key,
+          label,
+          paid: Math.round(vals.paid * 100) / 100,
+          pending: Math.round(vals.pending * 100) / 100,
+        };
+      });
+
+      const tasksBreakdown = {
+        completed: allTasks.filter((t) => t.status === 'completed').length,
+        inProgress: allTasks.filter((t) => t.status === 'in_progress').length,
+        todo: allTasks.filter((t) => t.status === 'todo').length,
+        cancelled: allTasks.filter((t) => t.status === 'cancelled').length,
+      };
+
+      const funnel = [
+        { stage: 'Total Leads', count: allLeads.length },
+        {
+          stage: 'Contacted',
+          count: allLeads.filter((l) =>
+            ['contacted', 'qualified', 'discovery', 'proposal_sent', 'negotiation', 'won'].includes(l.status)
+          ).length,
+        },
+        {
+          stage: 'Qualified',
+          count: allLeads.filter((l) =>
+            ['qualified', 'discovery', 'proposal_sent', 'negotiation', 'won'].includes(l.status)
+          ).length,
+        },
+        {
+          stage: 'Proposal Sent',
+          count: allLeads.filter((l) => ['proposal_sent', 'negotiation', 'won'].includes(l.status)).length,
+        },
+        {
+          stage: 'Won / Converted',
+          count: allLeads.filter((l) => l.status === 'won' || Boolean(l.convertedClientId)).length,
+        },
+      ];
+
+      const heatmap = buildActivityHeatmap(activityTimestamps, now, 91);
+      const calendarActivity = buildActivityHeatmap(activityTimestamps, now, 35);
+
+      const totalWebhookSuccess = allWebhookEvents.filter((w) => w.status === 'success').length;
+      const totalWebhookFailed = allWebhookEvents.filter((w) => w.status === 'failed').length;
+      const totalProjectsDonePct =
+        allProjects.length > 0
+          ? Math.round(
+              allProjects.reduce((sum, p) => sum + Number(p.progressPercent || 0), 0) / allProjects.length
+            )
+          : 0;
+
+      res.json({
+        range: {
+          preset: range.preset,
+          label: range.label,
+          from: range.start.toISOString(),
+          to: range.end.toISOString(),
+          bucketUnit: range.bucketUnit,
+          days: range.days,
+        },
+        hasAnyData:
+          allLeads.length +
+            allClients.length +
+            allDeals.length +
+            allProjects.length +
+            allTasks.length +
+            allInvoices.length >
+          0,
+        kpis: {
+          totalLeads: computeDelta(allLeads.length, allLeads.filter((l) => l.createdAt <= range.prevEnd).length, buildSparkline(leadsOverTime)),
+          newLeads: computeDelta(curNewLeads, prevNewLeads, buildSparkline(leadsOverTime)),
+          qualifiedLeads: computeDelta(curQualified, prevQualified, buildSparkline(leadsOverTime)),
+          convertedLeads: computeDelta(curConverted, prevConverted, buildSparkline(dealsWonOverTime)),
+          totalClients: computeDelta(allClients.length, allClients.filter((c) => c.createdAt <= range.prevEnd).length, buildSparkline(clientGrowthSeries)),
+          activeClients: computeDelta(activeClientsNow, activeClientsPrev, buildSparkline(cumulativeClientGrowth)),
+          totalDeals: computeDelta(curDeals.length, prevDeals.length, buildSparkline(dealsCreatedOverTime)),
+          wonDeals: computeDelta(curWonDeals, prevWonDeals, buildSparkline(dealsWonOverTime)),
+          lostDeals: computeDelta(curLostDeals, prevLostDeals, buildSparkline(dealsCreatedOverTime)),
+          conversionRate: computeDelta(curConvRate, prevConvRate, buildSparkline(dealsWonOverTime)),
+          totalRevenue: computeDelta(Math.round(curRevenue * 100) / 100, Math.round(prevRevenue * 100) / 100, buildSparkline(revenueOverTime)),
+          pendingPayments: computeDelta(Math.round(curPendingPayments * 100) / 100, Math.round(prevPendingPayments * 100) / 100, buildSparkline(revenueOverTime)),
+          activeProjects: computeDelta(activeProjectsNow, activeProjectsPrev, buildSparkline(projectsCompletedOverTime)),
+          completedProjects: computeDelta(curCompletedProjects, prevCompletedProjects, buildSparkline(projectsCompletedOverTime)),
+          pendingTasks: computeDelta(pendingTasksNow, pendingTasksPrev, buildSparkline(tasksCompletedOverTime)),
+          upcomingMeetings: computeDelta(upcomingMeetingsNow, meetingsInPrev, buildSparkline(activityOverTime)),
+        },
+        totals: {
+          leadsInRange: curLeads.length,
+          clientsInRange: curClients.length,
+          totalPipelineValue: Math.round(
+            allDeals.filter((d) => d.stage !== 'lost').reduce((s, d) => s + Number(d.estimatedValue || 0), 0) * 100
+          ) / 100,
+          avgProjectProgress: totalProjectsDonePct,
+          webhookSuccess: totalWebhookSuccess,
+          webhookFailed: totalWebhookFailed,
+        },
+        charts: {
+          leadsOverTime,
+          leadGrowth,
+          revenueOverTime,
+          revenueGrowth,
+          clientGrowth: clientGrowthSeries,
+          cumulativeClientGrowth,
+          dealsWonOverTime,
+          dealsCreatedOverTime,
+          projectsCompletedOverTime,
+          activityOverTime,
+          leadsBySource,
+          leadsByStatus,
+          dealsByStage,
+          projectsByStatus,
+          clientCategories,
+          revenueByService,
+          performanceByService,
+          revenueByMonth,
+          tasksBreakdown,
+          funnel,
+          heatmap,
+          calendarActivity,
+        },
+        currency: 'INR',
+      });
+    } catch (err) {
+      dbErr(res, err, 'Failed to compute analytics');
+    }
+  });
+
+  // ===========================================================================
+  // 1C. REPORTS & EXPORT CENTER (Real DB reports + CSV formula-safe export)
+  // ===========================================================================
+  router.get('/reports/:type', requireAdmin, async (req, res) => {
+    const reportType = String(req.params.type || '').toLowerCase();
+    const format = req.query.format === 'csv' ? 'csv' : 'json';
+    const preset = typeof req.query.preset === 'string' ? req.query.preset : '90d';
+    const from = typeof req.query.from === 'string' ? req.query.from : null;
+    const to = typeof req.query.to === 'string' ? req.query.to : null;
+    const range = resolveDateRange(preset, from, to);
+
+    const inRange = (d: Date | string | null | undefined) =>
+      preset === 'all' ? true : isInRange(d, range.start, range.end);
+
+    try {
+      let title = 'Report';
+      let columns: Array<{ key: string; label: string }> = [];
+      let rows: Array<Record<string, unknown>> = [];
+      let summary: Array<{ label: string; value: string | number }> = [];
+
+      if (reportType === 'leads') {
+        title = 'Leads Report';
+        const data = (await db.select().from(leads).where(isNull(leads.deletedAt)).orderBy(desc(leads.createdAt))).filter((r) => inRange(r.createdAt));
+        columns = [
+          { key: 'leadCode', label: 'Lead ID' },
+          { key: 'fullName', label: 'Name' },
+          { key: 'email', label: 'Email' },
+          { key: 'companyName', label: 'Company' },
+          { key: 'requiredService', label: 'Service' },
+          { key: 'source', label: 'Source' },
+          { key: 'priority', label: 'Priority' },
+          { key: 'status', label: 'Stage' },
+          { key: 'createdAt', label: 'Created' },
+        ];
+        rows = data as unknown as Array<Record<string, unknown>>;
+        summary = [
+          { label: 'Total Leads', value: data.length },
+          { label: 'Qualified+', value: data.filter((l) => ['qualified', 'discovery', 'proposal_sent', 'negotiation', 'won'].includes(l.status)).length },
+          { label: 'Won', value: data.filter((l) => l.status === 'won').length },
+        ];
+      } else if (reportType === 'sales') {
+        title = 'Sales & Deals Report';
+        const data = (await db.select().from(deals).where(isNull(deals.deletedAt)).orderBy(desc(deals.createdAt))).filter((r) => inRange(r.createdAt));
+        columns = [
+          { key: 'title', label: 'Deal' },
+          { key: 'serviceType', label: 'Service' },
+          { key: 'stage', label: 'Stage' },
+          { key: 'currency', label: 'Currency' },
+          { key: 'estimatedValue', label: 'Value' },
+          { key: 'probability', label: 'Probability %' },
+          { key: 'expectedCloseDate', label: 'Expected Close' },
+        ];
+        rows = data as unknown as Array<Record<string, unknown>>;
+        const totalVal = data.reduce((s, d) => s + Number(d.estimatedValue || 0), 0);
+        summary = [
+          { label: 'Deals', value: data.length },
+          { label: 'Won', value: data.filter((d) => d.stage === 'won').length },
+          { label: 'Pipeline Value', value: Math.round(totalVal * 100) / 100 },
+        ];
+      } else if (reportType === 'revenue') {
+        title = 'Revenue Report';
+        const data = (await db.select().from(invoices).where(isNull(invoices.deletedAt)).orderBy(desc(invoices.issueDate))).filter((r) => inRange(r.paidAt || r.issueDate));
+        columns = [
+          { key: 'invoiceNumber', label: 'Invoice #' },
+          { key: 'paymentStatus', label: 'Status' },
+          { key: 'currency', label: 'Currency' },
+          { key: 'subtotal', label: 'Subtotal' },
+          { key: 'taxAmount', label: 'Tax' },
+          { key: 'total', label: 'Total' },
+          { key: 'paidAt', label: 'Paid Date' },
+        ];
+        rows = data as unknown as Array<Record<string, unknown>>;
+        const paid = data.filter((i) => i.paymentStatus === 'paid').reduce((s, i) => s + Number(i.total || 0), 0);
+        const pending = data.filter((i) => ['sent', 'pending_verification', 'overdue'].includes(i.paymentStatus)).reduce((s, i) => s + Number(i.total || 0), 0);
+        summary = [
+          { label: 'Invoices', value: data.length },
+          { label: 'Collected', value: Math.round(paid * 100) / 100 },
+          { label: 'Pending', value: Math.round(pending * 100) / 100 },
+        ];
+      } else if (reportType === 'clients') {
+        title = 'Clients Report';
+        const data = (await db.select().from(clients).where(isNull(clients.deletedAt)).orderBy(desc(clients.createdAt))).filter((r) => inRange(r.createdAt));
+        columns = [
+          { key: 'clientCode', label: 'Client ID' },
+          { key: 'fullName', label: 'Name' },
+          { key: 'companyName', label: 'Company' },
+          { key: 'email', label: 'Email' },
+          { key: 'industry', label: 'Industry' },
+          { key: 'status', label: 'Status' },
+          { key: 'createdAt', label: 'Created' },
+        ];
+        rows = data as unknown as Array<Record<string, unknown>>;
+        summary = [
+          { label: 'Total Clients', value: data.length },
+          { label: 'Active', value: data.filter((c) => c.status === 'active').length },
+        ];
+      } else if (reportType === 'projects') {
+        title = 'Projects Report';
+        const data = (await db.select().from(projects).where(isNull(projects.deletedAt)).orderBy(desc(projects.createdAt))).filter((r) => inRange(r.createdAt));
+        columns = [
+          { key: 'title', label: 'Project' },
+          { key: 'category', label: 'Category' },
+          { key: 'status', label: 'Status' },
+          { key: 'priority', label: 'Priority' },
+          { key: 'progressPercent', label: 'Progress %' },
+          { key: 'budget', label: 'Budget' },
+          { key: 'deadline', label: 'Deadline' },
+        ];
+        rows = data as unknown as Array<Record<string, unknown>>;
+        summary = [
+          { label: 'Projects', value: data.length },
+          { label: 'Active', value: data.filter((p) => ['planning', 'in_progress', 'review'].includes(p.status)).length },
+          { label: 'Completed', value: data.filter((p) => p.status === 'completed').length },
+        ];
+      } else if (reportType === 'tasks') {
+        title = 'Tasks Report';
+        const data = (await db.select().from(tasks).where(isNull(tasks.deletedAt)).orderBy(desc(tasks.createdAt))).filter((r) => inRange(r.createdAt));
+        columns = [
+          { key: 'title', label: 'Task' },
+          { key: 'status', label: 'Status' },
+          { key: 'priority', label: 'Priority' },
+          { key: 'dueDate', label: 'Due Date' },
+          { key: 'completedAt', label: 'Completed At' },
+        ];
+        rows = data as unknown as Array<Record<string, unknown>>;
+        summary = [
+          { label: 'Tasks', value: data.length },
+          { label: 'Completed', value: data.filter((t) => t.status === 'completed').length },
+          { label: 'Open', value: data.filter((t) => t.status !== 'completed' && t.status !== 'cancelled').length },
+        ];
+      } else if (reportType === 'invoices') {
+        title = 'Invoices & Billing Report';
+        const data = (await db.select().from(invoices).where(isNull(invoices.deletedAt)).orderBy(desc(invoices.issueDate))).filter((r) => inRange(r.issueDate));
+        columns = [
+          { key: 'invoiceNumber', label: 'Invoice #' },
+          { key: 'paymentStatus', label: 'Payment Status' },
+          { key: 'paymentMethod', label: 'Method' },
+          { key: 'currency', label: 'Currency' },
+          { key: 'total', label: 'Total' },
+          { key: 'issueDate', label: 'Issued' },
+          { key: 'dueDate', label: 'Due' },
+        ];
+        rows = data as unknown as Array<Record<string, unknown>>;
+        summary = [
+          { label: 'Total Invoices', value: data.length },
+          { label: 'Paid', value: data.filter((i) => i.paymentStatus === 'paid').length },
+          { label: 'Overdue', value: data.filter((i) => i.paymentStatus === 'overdue').length },
+        ];
+      } else if (reportType === 'automation') {
+        title = 'Automation & Webhooks Report';
+        const data = (await db.select().from(webhookEvents).orderBy(desc(webhookEvents.createdAt)).limit(500)).filter((r) => inRange(r.createdAt));
+        columns = [
+          { key: 'eventType', label: 'Event' },
+          { key: 'direction', label: 'Direction' },
+          { key: 'httpMethod', label: 'Method' },
+          { key: 'status', label: 'Status' },
+          { key: 'statusCode', label: 'HTTP Code' },
+          { key: 'durationMs', label: 'Duration (ms)' },
+          { key: 'createdAt', label: 'Timestamp' },
+        ];
+        rows = data as unknown as Array<Record<string, unknown>>;
+        summary = [
+          { label: 'Events', value: data.length },
+          { label: 'Success', value: data.filter((w) => w.status === 'success').length },
+          { label: 'Failed', value: data.filter((w) => w.status === 'failed').length },
+        ];
+      } else {
+        res.status(400).json({ error: 'Unknown report type.' });
+        return;
+      }
+
+      if (format === 'csv') {
+        const csv = rowsToCsv(columns, rows);
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="crm-${reportType}-report-${new Date().toISOString().slice(0, 10)}.csv"`
+        );
+        res.send(csv);
+        return;
+      }
+
+      res.json({
+        type: reportType,
+        title,
+        range: { preset: range.preset, label: preset === 'all' ? 'All time' : range.label, from: range.start.toISOString(), to: range.end.toISOString() },
+        summary,
+        columns,
+        rows,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      dbErr(res, err, 'Failed to generate report');
+    }
+  });
+
+  // ===========================================================================
+  // 2. GLOBAL SEARCH (10 entities, category filter, pagination, match totals)
   // ===========================================================================
   router.get('/search', requireAdmin, async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const limit = Math.max(1, Math.min(25, Number(req.query.limit) || 6));
+    const offset = Math.max(0, Number(req.query.offset) || 0);
+    const requestedTypesRaw = typeof req.query.types === 'string' ? req.query.types.trim() : '';
+    const requestedTypes = requestedTypesRaw
+      ? new Set(requestedTypesRaw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean))
+      : null;
+    const want = (type: string) => !requestedTypes || requestedTypes.has(type);
+
+    const empty = {
+      leads: [],
+      clients: [],
+      contacts: [],
+      deals: [],
+      projects: [],
+      tasks: [],
+      meetings: [],
+      invoices: [],
+      proposals: [],
+      communications: [],
+      totals: {
+        leads: 0,
+        clients: 0,
+        contacts: 0,
+        deals: 0,
+        projects: 0,
+        tasks: 0,
+        meetings: 0,
+        invoices: 0,
+        proposals: 0,
+        communications: 0,
+      },
+    };
     if (q.length < 2) {
-      res.json({ leads: [], clients: [], projects: [], tasks: [] });
+      res.json(empty);
       return;
     }
     const pattern = `%${q}%`;
     try {
-      const [lRows, cRows, pRows, tRows] = await Promise.all([
-        db
-          .select({ id: leads.id, title: leads.fullName, subtitle: leads.email, status: leads.status })
-          .from(leads)
-          .where(and(isNull(leads.deletedAt), or(ilike(leads.fullName, pattern), ilike(leads.email, pattern), ilike(leads.companyName, pattern))))
-          .limit(6),
-        db
-          .select({ id: clients.id, title: clients.fullName, subtitle: clients.companyName, status: clients.status })
-          .from(clients)
-          .where(and(isNull(clients.deletedAt), or(ilike(clients.fullName, pattern), ilike(clients.email, pattern), ilike(clients.companyName, pattern))))
-          .limit(6),
-        db
-          .select({ id: projects.id, title: projects.title, subtitle: projects.category, status: projects.status })
-          .from(projects)
-          .where(and(isNull(projects.deletedAt), or(ilike(projects.title, pattern), ilike(projects.description, pattern))))
-          .limit(6),
-        db
-          .select({ id: tasks.id, title: tasks.title, subtitle: tasks.priority, status: tasks.status })
-          .from(tasks)
-          .where(and(isNull(tasks.deletedAt), ilike(tasks.title, pattern)))
-          .limit(6),
+      const [
+        lRows,
+        cRows,
+        ctRows,
+        dRows,
+        pRows,
+        tRows,
+        mRows,
+        iRows,
+        prRows,
+        cmRows,
+      ] = await Promise.all([
+        want('leads')
+          ? db
+              .select({ id: leads.id, code: leads.leadCode, title: leads.fullName, subtitle: leads.email, phone: leads.phone, status: leads.status })
+              .from(leads)
+              .where(
+                and(
+                  isNull(leads.deletedAt),
+                  or(
+                    ilike(leads.fullName, pattern),
+                    ilike(leads.email, pattern),
+                    ilike(leads.phone, pattern),
+                    ilike(leads.companyName, pattern),
+                    ilike(leads.leadCode, pattern)
+                  )
+                )
+              )
+              .limit(limit)
+              .offset(offset)
+          : Promise.resolve([]),
+        want('clients')
+          ? db
+              .select({ id: clients.id, code: clients.clientCode, title: clients.fullName, subtitle: clients.companyName, phone: clients.phone, status: clients.status })
+              .from(clients)
+              .where(
+                and(
+                  isNull(clients.deletedAt),
+                  or(
+                    ilike(clients.fullName, pattern),
+                    ilike(clients.email, pattern),
+                    ilike(clients.phone, pattern),
+                    ilike(clients.companyName, pattern),
+                    ilike(clients.clientCode, pattern)
+                  )
+                )
+              )
+              .limit(limit)
+              .offset(offset)
+          : Promise.resolve([]),
+        want('contacts')
+          ? db
+              .select({ id: contacts.id, title: contacts.fullName, subtitle: contacts.email, phone: contacts.phone, status: contacts.roleTitle })
+              .from(contacts)
+              .where(
+                and(
+                  isNull(contacts.deletedAt),
+                  or(
+                    ilike(contacts.fullName, pattern),
+                    ilike(contacts.email, pattern),
+                    ilike(contacts.phone, pattern),
+                    ilike(contacts.companyName, pattern)
+                  )
+                )
+              )
+              .limit(limit)
+              .offset(offset)
+          : Promise.resolve([]),
+        want('deals')
+          ? db
+              .select({ id: deals.id, title: deals.title, subtitle: deals.serviceType, status: deals.stage, value: deals.estimatedValue })
+              .from(deals)
+              .where(and(isNull(deals.deletedAt), or(ilike(deals.title, pattern), ilike(deals.serviceType, pattern))))
+              .limit(limit)
+              .offset(offset)
+          : Promise.resolve([]),
+        want('projects')
+          ? db
+              .select({ id: projects.id, title: projects.title, subtitle: projects.category, status: projects.status })
+              .from(projects)
+              .where(and(isNull(projects.deletedAt), or(ilike(projects.title, pattern), ilike(projects.description, pattern), ilike(projects.category, pattern))))
+              .limit(limit)
+              .offset(offset)
+          : Promise.resolve([]),
+        want('tasks')
+          ? db
+              .select({ id: tasks.id, title: tasks.title, subtitle: tasks.priority, status: tasks.status })
+              .from(tasks)
+              .where(and(isNull(tasks.deletedAt), or(ilike(tasks.title, pattern), ilike(tasks.description, pattern))))
+              .limit(limit)
+              .offset(offset)
+          : Promise.resolve([]),
+        want('meetings')
+          ? db
+              .select({ id: meetings.id, title: meetings.title, subtitle: meetings.location, status: meetings.status })
+              .from(meetings)
+              .where(or(ilike(meetings.title, pattern), ilike(meetings.notes, pattern), ilike(meetings.location, pattern)))
+              .limit(limit)
+              .offset(offset)
+          : Promise.resolve([]),
+        want('invoices')
+          ? db
+              .select({ id: invoices.id, code: invoices.invoiceNumber, title: invoices.invoiceNumber, subtitle: invoices.paymentMethod, status: invoices.paymentStatus, value: invoices.total })
+              .from(invoices)
+              .where(and(isNull(invoices.deletedAt), or(ilike(invoices.invoiceNumber, pattern), ilike(invoices.paymentReference, pattern), ilike(invoices.notes, pattern))))
+              .limit(limit)
+              .offset(offset)
+          : Promise.resolve([]),
+        want('proposals')
+          ? db
+              .select({ id: proposals.id, code: proposals.proposalNumber, title: proposals.title, subtitle: proposals.proposalNumber, status: proposals.status, value: proposals.totalAmount })
+              .from(proposals)
+              .where(and(isNull(proposals.deletedAt), or(ilike(proposals.title, pattern), ilike(proposals.proposalNumber, pattern), ilike(proposals.scope, pattern))))
+              .limit(limit)
+              .offset(offset)
+          : Promise.resolve([]),
+        want('communications')
+          ? db
+              .select({ id: communications.id, title: communications.subject, subtitle: communications.recipientAddress, status: communications.status })
+              .from(communications)
+              .where(or(ilike(communications.subject, pattern), ilike(communications.recipientName, pattern), ilike(communications.recipientAddress, pattern), ilike(communications.body, pattern)))
+              .limit(limit)
+              .offset(offset)
+          : Promise.resolve([]),
       ]);
-      res.json({ leads: lRows, clients: cRows, projects: pRows, tasks: tRows });
+
+      res.json({
+        leads: lRows,
+        clients: cRows,
+        contacts: ctRows,
+        deals: dRows,
+        projects: pRows,
+        tasks: tRows,
+        meetings: mRows,
+        invoices: iRows,
+        proposals: prRows,
+        communications: cmRows,
+        totals: {
+          leads: lRows.length,
+          clients: cRows.length,
+          contacts: ctRows.length,
+          deals: dRows.length,
+          projects: pRows.length,
+          tasks: tRows.length,
+          meetings: mRows.length,
+          invoices: iRows.length,
+          proposals: prRows.length,
+          communications: cmRows.length,
+        },
+      });
     } catch (err) {
       dbErr(res, err, 'Global search failed');
     }
@@ -2365,12 +3059,75 @@ Description: ${lead.projectDescription || 'No description'}`;
     });
   });
 
-  router.get('/notifications', requireAdmin, async (_req, res) => {
+  // ===========================================================================
+  // 17B. OWNER PREFERENCES (Theme, Layout, Saved Filters, Notification Prefs)
+  // ===========================================================================
+  const prefsFilePath = path.resolve(process.cwd(), '.data', 'admin-preferences.json');
+  const readOwnerPrefs = (): AdminPreferencesPayload => {
     try {
-      const rows = await db.select().from(notifications).orderBy(desc(notifications.createdAt)).limit(50);
+      if (!fs.existsSync(prefsFilePath)) return {};
+      const parsed = JSON.parse(fs.readFileSync(prefsFilePath, 'utf8'));
+      return sanitizePreferences(parsed);
+    } catch {
+      return {};
+    }
+  };
+  const writeOwnerPrefs = (next: AdminPreferencesPayload) => {
+    fs.mkdirSync(path.dirname(prefsFilePath), { recursive: true });
+    fs.writeFileSync(prefsFilePath, JSON.stringify(next, null, 2), 'utf8');
+  };
+
+  router.get('/preferences', requireAdmin, (_req, res) => {
+    res.json({ preferences: readOwnerPrefs() });
+  });
+
+  router.put('/preferences', requireAdmin, (req, res) => {
+    try {
+      const current = readOwnerPrefs();
+      const incoming = sanitizePreferences(req.body?.preferences ?? req.body);
+      const merged: AdminPreferencesPayload = {
+        ...current,
+        ...incoming,
+        updatedAt: new Date().toISOString(),
+      };
+      writeOwnerPrefs(merged);
+      res.json({ ok: true, preferences: merged });
+    } catch (err) {
+      dbErr(res, err, 'Failed to save preferences');
+    }
+  });
+
+  router.get('/notifications', requireAdmin, async (req, res) => {
+    try {
+      const kind = typeof req.query.kind === 'string' ? req.query.kind.trim() : '';
+      const unreadOnly = req.query.unread === 'true';
+      const conds = [];
+      if (kind && kind !== 'all') conds.push(eq(notifications.kind, kind));
+      if (unreadOnly) conds.push(eq(notifications.isRead, false));
+      const rows = await db
+        .select()
+        .from(notifications)
+        .where(conds.length > 0 ? and(...conds) : undefined)
+        .orderBy(desc(notifications.createdAt))
+        .limit(80);
       res.json({ notifications: rows });
     } catch (err) {
       dbErr(res, err, 'Failed to load notifications');
+    }
+  });
+  router.post('/notifications/:id/read', requireAdmin, async (req, res) => {
+    if (!isValidUuid(req.params.id)) return void res.status(400).json({ error: 'Invalid ID.' });
+    try {
+      const isRead = req.body?.isRead === false ? false : true;
+      const [updated] = await db
+        .update(notifications)
+        .set({ isRead })
+        .where(eq(notifications.id, req.params.id))
+        .returning();
+      if (!updated) return void res.status(404).json({ error: 'Notification not found.' });
+      res.json({ notification: updated });
+    } catch (err) {
+      dbErr(res, err, 'Failed to update notification');
     }
   });
   router.post('/notifications/read-all', requireAdmin, async (_req, res) => {

@@ -21,6 +21,7 @@ import {
   type LeadNoteRecord,
   type LeadRecord,
 } from '../crmTypes';
+import { ColumnVisibilityMenu, SavedFilterBar, TablePagination } from './DataTableKit';
 
 const EMPTY_LEAD = {
   fullName: '',
@@ -50,7 +51,20 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
-  const [sortBy, setSortBy] = useState<'newest' | 'name' | 'priority'>('newest');
+  const [sourceFilter, setSourceFilter] = useState('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'name' | 'priority'>('newest');
+  const [density, setDensity] = useState<'comfortable' | 'compact'>('comfortable');
+  const [page, setPage] = useState(1);
+  const pageSize = 15;
+  const [visibleCols, setVisibleCols] = useState<Record<string, boolean>>({
+    company: true,
+    stage: true,
+    priority: true,
+    source: true,
+    followup: true,
+  });
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkStatus, setBulkStatus] = useState('contacted');
 
@@ -111,11 +125,19 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
     }
   };
 
+  const availableSources = useMemo(
+    () => Array.from(new Set(leads.map((l) => l.source).filter(Boolean))).sort(),
+    [leads]
+  );
+
   const filteredLeads = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = leads.filter((l) => {
       if (statusFilter !== 'all' && l.status !== statusFilter) return false;
       if (priorityFilter !== 'all' && l.priority !== priorityFilter) return false;
+      if (sourceFilter !== 'all' && l.source !== sourceFilter) return false;
+      if (dateFrom && l.createdAt.slice(0, 10) < dateFrom) return false;
+      if (dateTo && l.createdAt.slice(0, 10) > dateTo) return false;
       if (q) {
         const hay = `${l.fullName} ${l.email} ${l.companyName} ${l.leadCode} ${l.requiredService} ${(l.tags || []).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -126,9 +148,15 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
     return [...list].sort((a, b) => {
       if (sortBy === 'name') return a.fullName.localeCompare(b.fullName);
       if (sortBy === 'priority') return (prioRank[a.priority] ?? 2) - (prioRank[b.priority] ?? 2);
+      if (sortBy === 'oldest') return Date.parse(a.createdAt) - Date.parse(b.createdAt);
       return Date.parse(b.createdAt) - Date.parse(a.createdAt);
     });
-  }, [leads, search, statusFilter, priorityFilter, sortBy]);
+  }, [leads, search, statusFilter, priorityFilter, sourceFilter, dateFrom, dateTo, sortBy]);
+
+  const paginatedLeads = useMemo(
+    () => filteredLeads.slice((page - 1) * pageSize, page * pageSize),
+    [filteredLeads, page]
+  );
 
   const handleMoveStage = async (leadId: string, nextStatus: string) => {
     const prev = leads.find((l) => l.id === leadId);
@@ -382,55 +410,112 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
       )}
 
       {/* Filter & View Bar */}
-      <div className="crm-card p-3.5 flex flex-wrap items-center gap-3">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="w-4 h-4 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search name, email, company, service, ID..."
-            className="crm-input pl-9 py-1.5 text-xs"
-          />
+      <div className="crm-card p-3.5 space-y-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="w-4 h-4 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+              placeholder="Search name, email, company, service, tag, ID..."
+              className="crm-input pl-9 py-1.5 text-xs"
+            />
+          </div>
+          <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }} className="crm-input w-auto py-1.5 text-xs">
+            <option value="all">All Stages</option>
+            {LEAD_STAGES.map((s) => (
+              <option key={s.id} value={s.id}>{s.label}</option>
+            ))}
+          </select>
+          <select value={priorityFilter} onChange={(e) => { setPriorityFilter(e.target.value); setPage(1); }} className="crm-input w-auto py-1.5 text-xs">
+            <option value="all">All Priorities</option>
+            <option value="urgent">Urgent</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+          </select>
+          <select value={sourceFilter} onChange={(e) => { setSourceFilter(e.target.value); setPage(1); }} className="crm-input w-auto py-1.5 text-xs">
+            <option value="all">All Sources</option>
+            {availableSources.map((src) => (
+              <option key={src} value={src}>{src.replace(/_/g, ' ')}</option>
+            ))}
+          </select>
+          <input type="date" value={dateFrom} onChange={(e) => { setDateFrom(e.target.value); setPage(1); }} className="crm-input w-auto py-1.5 text-xs" title="From date" />
+          <input type="date" value={dateTo} onChange={(e) => { setDateTo(e.target.value); setPage(1); }} className="crm-input w-auto py-1.5 text-xs" title="To date" />
+          <select value={sortBy} onChange={(e) => setSortBy(e.target.value as 'newest' | 'oldest' | 'name' | 'priority')} className="crm-input w-auto py-1.5 text-xs">
+            <option value="newest">Sort: Newest</option>
+            <option value="oldest">Sort: Oldest</option>
+            <option value="priority">Sort: Priority</option>
+            <option value="name">Sort: Name</option>
+          </select>
+          {viewMode === 'list' && (
+            <>
+              <ColumnVisibilityMenu
+                columns={[
+                  { key: 'company', label: 'Company / Service' },
+                  { key: 'stage', label: 'Stage' },
+                  { key: 'priority', label: 'Priority' },
+                  { key: 'source', label: 'Source' },
+                  { key: 'followup', label: 'Follow-Up' },
+                ]}
+                visible={visibleCols}
+                onToggle={(k) => setVisibleCols((prev) => ({ ...prev, [k]: prev[k] === false }))}
+              />
+              <button
+                type="button"
+                onClick={() => setDensity((d) => (d === 'compact' ? 'comfortable' : 'compact'))}
+                className="crm-btn-secondary py-1.5 px-2.5 text-xs"
+              >
+                {density === 'compact' ? 'Compact' : 'Normal'}
+              </button>
+            </>
+          )}
+          <div className="flex rounded-lg border border-[var(--border-subtle)] p-0.5 bg-[var(--bg-page)]">
+            <button
+              type="button"
+              onClick={() => setViewMode('kanban')}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
+                viewMode === 'kanban' ? 'bg-[var(--bg-surface)] text-[var(--accent)] shadow-sm' : 'text-[var(--ink-muted)]'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" /> Pipeline
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
+                viewMode === 'list' ? 'bg-[var(--bg-surface)] text-[var(--accent)] shadow-sm' : 'text-[var(--ink-muted)]'
+              }`}
+            >
+              <List className="w-3.5 h-3.5" /> List
+            </button>
+          </div>
         </div>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="crm-input w-auto py-1.5 text-xs">
-          <option value="all">All Stages</option>
-          {LEAD_STAGES.map((s) => (
-            <option key={s.id} value={s.id}>{s.label}</option>
-          ))}
-        </select>
-        <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className="crm-input w-auto py-1.5 text-xs">
-          <option value="all">All Priorities</option>
-          <option value="urgent">Urgent</option>
-          <option value="high">High</option>
-          <option value="medium">Medium</option>
-          <option value="low">Low</option>
-        </select>
-        <select value={sortBy} onChange={(e) => setSortBy(e.target.value as 'newest' | 'name' | 'priority')} className="crm-input w-auto py-1.5 text-xs">
-          <option value="newest">Sort: Newest</option>
-          <option value="priority">Sort: Priority</option>
-          <option value="name">Sort: Name</option>
-        </select>
-        <div className="flex rounded-lg border border-[var(--border-subtle)] p-0.5 bg-[var(--bg-page)]">
-          <button
-            type="button"
-            onClick={() => setViewMode('kanban')}
-            className={`px-2.5 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1 ${
-              viewMode === 'kanban' ? 'bg-[var(--bg-surface)] text-[var(--accent)] shadow-sm' : 'text-[var(--ink-muted)]'
-            }`}
-          >
-            <LayoutGrid className="w-3.5 h-3.5" /> Pipeline
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('list')}
-            className={`px-2.5 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1 ${
-              viewMode === 'list' ? 'bg-[var(--bg-surface)] text-[var(--accent)] shadow-sm' : 'text-[var(--ink-muted)]'
-            }`}
-          >
-            <List className="w-3.5 h-3.5" /> List
-          </button>
-        </div>
+        <SavedFilterBar
+          moduleKey="leads"
+          currentValues={{ search, statusFilter, priorityFilter, sourceFilter, dateFrom, dateTo, sortBy }}
+          onApplyPreset={(vals) => {
+            setSearch(vals.search || '');
+            setStatusFilter(vals.statusFilter || 'all');
+            setPriorityFilter(vals.priorityFilter || 'all');
+            setSourceFilter(vals.sourceFilter || 'all');
+            setDateFrom(vals.dateFrom || '');
+            setDateTo(vals.dateTo || '');
+            setSortBy((vals.sortBy as typeof sortBy) || 'newest');
+            setPage(1);
+          }}
+          onReset={() => {
+            setSearch('');
+            setStatusFilter('all');
+            setPriorityFilter('all');
+            setSourceFilter('all');
+            setDateFrom('');
+            setDateTo('');
+            setSortBy('newest');
+            setPage(1);
+          }}
+        />
       </div>
 
       {/* Bulk Update Bar */}
@@ -550,28 +635,28 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
               <table className="w-full text-left text-xs">
                 <thead className="bg-[var(--bg-page)] border-b border-[var(--border-subtle)] text-[var(--ink-muted)]">
                   <tr>
-                    <th className="p-3 w-8">
+                    <th className={`${density === 'compact' ? 'p-2' : 'p-3'} w-8`}>
                       <input
                         type="checkbox"
-                        checked={selectedIds.length === filteredLeads.length && filteredLeads.length > 0}
+                        checked={selectedIds.length === paginatedLeads.length && paginatedLeads.length > 0}
                         onChange={(e) =>
-                          setSelectedIds(e.target.checked ? filteredLeads.map((l) => l.id) : [])
+                          setSelectedIds(e.target.checked ? paginatedLeads.map((l) => l.id) : [])
                         }
                       />
                     </th>
-                    <th className="p-3 font-semibold">Lead</th>
-                    <th className="p-3 font-semibold">Company / Service</th>
-                    <th className="p-3 font-semibold">Stage</th>
-                    <th className="p-3 font-semibold">Priority</th>
-                    <th className="p-3 font-semibold">Source</th>
-                    <th className="p-3 font-semibold">Follow-Up</th>
-                    <th className="p-3 font-semibold text-right">Actions</th>
+                    <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-semibold`}>Lead</th>
+                    {visibleCols.company !== false && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-semibold`}>Company / Service</th>}
+                    {visibleCols.stage !== false && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-semibold`}>Stage</th>}
+                    {visibleCols.priority !== false && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-semibold`}>Priority</th>}
+                    {visibleCols.source !== false && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-semibold`}>Source</th>}
+                    {visibleCols.followup !== false && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-semibold`}>Follow-Up</th>}
+                    <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-semibold text-right`}>Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)]">
-                  {filteredLeads.map((lead) => (
+                  {paginatedLeads.map((lead) => (
                     <tr key={lead.id} className="hover:bg-[var(--bg-page)]">
-                      <td className="p-3">
+                      <td className={density === 'compact' ? 'p-2' : 'p-3'}>
                         <input
                           type="checkbox"
                           checked={selectedIds.includes(lead.id)}
@@ -582,37 +667,54 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                           }
                         />
                       </td>
-                      <td className="p-3 cursor-pointer" onClick={() => void openDetail(lead)}>
+                      <td className={`${density === 'compact' ? 'p-2' : 'p-3'} cursor-pointer`} onClick={() => void openDetail(lead)}>
                         <p className="font-semibold text-[var(--ink-primary)]">{lead.fullName}</p>
                         <p className="text-[11px] text-[var(--ink-muted)]">{lead.email}</p>
                       </td>
-                      <td className="p-3">
-                        <p className="text-[var(--ink-secondary)]">{lead.companyName || '—'}</p>
-                        <p className="text-[11px] text-[var(--ink-muted)]">{lead.requiredService || ''}</p>
-                      </td>
-                      <td className="p-3">
-                        <select
-                          value={lead.status}
-                          onChange={(e) => void handleMoveStage(lead.id, e.target.value)}
-                          className="crm-input w-auto py-1 text-[11px]"
+                      {visibleCols.company !== false && (
+                        <td className={density === 'compact' ? 'p-2' : 'p-3'}>
+                          <p className="text-[var(--ink-secondary)]">{lead.companyName || '—'}</p>
+                          <p className="text-[11px] text-[var(--ink-muted)]">{lead.requiredService || ''}</p>
+                        </td>
+                      )}
+                      {visibleCols.stage !== false && (
+                        <td className={density === 'compact' ? 'p-2' : 'p-3'}>
+                          <select
+                            value={lead.status}
+                            onChange={(e) => void handleMoveStage(lead.id, e.target.value)}
+                            className="crm-input w-auto py-1 text-[11px]"
+                          >
+                            {LEAD_STAGES.map((s) => (
+                              <option key={s.id} value={s.id}>{s.label}</option>
+                            ))}
+                          </select>
+                        </td>
+                      )}
+                      {visibleCols.priority !== false && (
+                        <td className={`${density === 'compact' ? 'p-2' : 'p-3'} font-mono font-semibold uppercase text-[10px] ${statusColorClass(lead.priority)}`}>
+                          {lead.priority}
+                        </td>
+                      )}
+                      {visibleCols.source !== false && (
+                        <td className={`${density === 'compact' ? 'p-2' : 'p-3'} text-[var(--ink-muted)]`}>{lead.source.replace(/_/g, ' ')}</td>
+                      )}
+                      {visibleCols.followup !== false && (
+                        <td className={`${density === 'compact' ? 'p-2' : 'p-3'} font-mono text-[11px] tabular-nums text-[var(--ink-muted)]`}>
+                          {formatShortDate(lead.nextFollowUpAt)}
+                        </td>
+                      )}
+                      <td className={`${density === 'compact' ? 'p-2' : 'p-3'} text-right whitespace-nowrap`}>
+                        <button
+                          type="button"
+                          onClick={() => openEditLead(lead)}
+                          className="text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--accent)] mr-2.5 cursor-pointer"
                         >
-                          {LEAD_STAGES.map((s) => (
-                            <option key={s.id} value={s.id}>{s.label}</option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className={`p-3 font-mono font-semibold uppercase text-[10px] ${statusColorClass(lead.priority)}`}>
-                        {lead.priority}
-                      </td>
-                      <td className="p-3 text-[var(--ink-muted)]">{lead.source.replace('_', ' ')}</td>
-                      <td className="p-3 font-mono text-[11px] text-[var(--ink-muted)]">
-                        {formatShortDate(lead.nextFollowUpAt)}
-                      </td>
-                      <td className="p-3 text-right">
+                          Edit
+                        </button>
                         <button
                           type="button"
                           onClick={() => void openDetail(lead)}
-                          className="text-xs font-medium text-[var(--accent)] hover:underline mr-2"
+                          className="text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer"
                         >
                           Open
                         </button>
@@ -621,6 +723,12 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                   ))}
                 </tbody>
               </table>
+              <TablePagination
+                page={page}
+                pageSize={pageSize}
+                total={filteredLeads.length}
+                onPageChange={setPage}
+              />
             </div>
           )}
         </div>

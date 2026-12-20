@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { Bell, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import { adminApiFetch } from '../api';
 import {
   formatShortDate,
@@ -8,6 +8,8 @@ import {
   type IntegrationStatusItem,
 } from '../crmTypes';
 import type { AdminSecurityInfo, AuditLogEntry, SignInLogEntry, SiteContent } from '../types';
+import { persistServerPreferences, type ThemeConfig } from '../theme';
+import { ThemeCenter } from './ThemeCenter';
 import { SecurityAndBackupsPanel } from './SecurityAndInquiries';
 import { BackupCenterPanel } from './BackupCenterPanel';
 
@@ -17,6 +19,9 @@ export const SettingsModule: React.FC<{
   security: AdminSecurityInfo;
   auditLogs: AuditLogEntry[];
   signInLogs: SignInLogEntry[];
+  themeConfig: ThemeConfig;
+  onThemeChange: (next: ThemeConfig) => void;
+  onThemeSave: (next: ThemeConfig) => Promise<void>;
   onContentReplaced: (nextContent: SiteContent, audit?: AuditLogEntry) => void;
   onSecurityUpdated: (patch: Partial<AdminSecurityInfo>, audit?: AuditLogEntry) => void;
 }> = (props) => {
@@ -26,16 +31,79 @@ export const SettingsModule: React.FC<{
     database: string;
     authMode: string;
   } | null>(null);
+  const [notifPrefs, setNotifPrefs] = useState<Record<string, boolean>>({
+    leads: true,
+    deals: true,
+    tasks: true,
+    invoices: true,
+    webhooks: true,
+    security: true,
+  });
+  const [notifSaved, setNotifSaved] = useState(false);
 
   useEffect(() => {
     void adminApiFetch<NonNullable<typeof info>>('/api/v1/settings/integrations').then(setInfo);
+    void adminApiFetch<{ preferences?: { notificationPrefs?: Record<string, boolean> } }>('/api/v1/preferences')
+      .then((res) => {
+        if (res.preferences?.notificationPrefs) {
+          setNotifPrefs((prev) => ({ ...prev, ...res.preferences!.notificationPrefs }));
+        }
+      })
+      .catch(() => undefined);
   }, []);
+
+  const toggleNotif = async (key: string) => {
+    const next = { ...notifPrefs, [key]: !notifPrefs[key] };
+    setNotifPrefs(next);
+    await persistServerPreferences({ notificationPrefs: next });
+    setNotifSaved(true);
+    window.setTimeout(() => setNotifSaved(false), 1800);
+  };
 
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-2xl font-bold text-[var(--ink-primary)]">Settings & Security</h2>
-        <p className="text-sm text-[var(--ink-muted)]">System health, masked integration statuses, JSON backups, password changes, and recovery code controls.</p>
+        <h2 className="text-2xl font-bold text-[var(--ink-primary)]">Settings, Themes & Security</h2>
+        <p className="text-sm text-[var(--ink-muted)]">Customize all 8 CRM themes, notification alerts, masked integrations, JSON backups, password changes, and recovery codes.</p>
+      </div>
+
+      <ThemeCenter
+        value={props.themeConfig}
+        onChange={props.onThemeChange}
+        onSave={props.onThemeSave}
+      />
+
+      <div className="crm-card p-5 space-y-3">
+        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2.5">
+          <h3 className="text-sm font-bold text-[var(--ink-primary)] flex items-center gap-1.5">
+            <Bell className="w-4 h-4 text-[var(--accent)]" /> Notification Preferences
+          </h3>
+          {notifSaved && (
+            <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">Saved</span>
+          )}
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+          {[
+            { key: 'leads', label: 'New Leads' },
+            { key: 'deals', label: 'Deal Changes' },
+            { key: 'tasks', label: 'Task Deadlines' },
+            { key: 'invoices', label: 'Payments' },
+            { key: 'webhooks', label: 'Automation Alerts' },
+            { key: 'security', label: 'Security Events' },
+          ].map((item) => (
+            <label
+              key={item.key}
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-2 flex items-center justify-between gap-2 cursor-pointer"
+            >
+              <span className="text-[var(--ink-primary)] font-medium truncate">{item.label}</span>
+              <input
+                type="checkbox"
+                checked={notifPrefs[item.key] !== false}
+                onChange={() => void toggleNotif(item.key)}
+              />
+            </label>
+          ))}
+        </div>
       </div>
 
       {info && (
