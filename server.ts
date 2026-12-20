@@ -4,10 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
-import { createAdminAndCmsBundle } from './src/server/adminRouter';
+import { createAdminAndCmsBundle } from './src/server/adminRouter.ts';
 import { createBackupRouter } from './src/server/backupRouter.ts';
 import { createCrmV1Router } from './src/server/crmRouter.ts';
-import { parseAllowedOrigins } from './src/server/cmsHelpers';
+import { parseAllowedOrigins } from './src/server/cmsHelpers.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

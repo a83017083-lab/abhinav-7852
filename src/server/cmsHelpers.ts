@@ -1,5 +1,5 @@
-import type { ProjectItem } from '../data/portfolio';
-import type { ChapterPublishConfig, PublishState, SiteContent } from '../data/siteContent';
+import type { ProjectItem } from '../data/portfolio.ts';
+import type { ChapterPublishConfig, PublishState, SiteContent } from '../data/siteContent.ts';
 
 export interface ScheduledPromotionResult {
   content: SiteContent;

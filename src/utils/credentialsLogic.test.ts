@@ -70,11 +70,8 @@ test('getDisplayableCertificates filters blank entries and places certificates w
   assert.equal(hasCertificateImage(result[1]), false);
 });
 
-test('resolveQuickJumpRoute maps new sections and removes legacy notes page', () => {
-  assert.deepEqual(resolveQuickJumpRoute('experience'), { page: 'home', sectionId: 'experience' });
-  assert.deepEqual(resolveQuickJumpRoute('skills'), { page: 'home', sectionId: 'skills' });
-  assert.deepEqual(resolveQuickJumpRoute('certifications'), { page: 'home', sectionId: 'certifications' });
-  assert.deepEqual(resolveQuickJumpRoute('achievements'), { page: 'home', sectionId: 'achievements' });
+test('resolveQuickJumpRoute maps active sections and removes legacy notes page', () => {
+  assert.deepEqual(resolveQuickJumpRoute('skills'), { page: 'about' });
   assert.deepEqual(resolveQuickJumpRoute('resume'), { page: 'home', sectionId: 'resume-download' });
   assert.deepEqual(resolveQuickJumpRoute('notes'), { page: 'work' });
   assert.deepEqual(resolveQuickJumpRoute('contact'), { page: 'contact' });

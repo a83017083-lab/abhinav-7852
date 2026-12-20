@@ -12,8 +12,8 @@ import {
   type SignInLogEntry,
   type SignInOutcome,
   type SiteContent,
-} from '../data/siteContent';
-import { isSafePublicUrl } from './adminAuth';
+} from '../data/siteContent.ts';
+import { isSafePublicUrl } from './adminAuth.ts';
 import {
   computeChangedFields,
   computeProjectChangedFields,
@@ -21,7 +21,7 @@ import {
   normalizePublishState,
   promoteScheduledContent,
   validateImageBufferMagicBytes,
-} from './cmsHelpers';
+} from './cmsHelpers.ts';
 
 export interface StoredAdminAuth {
   username: string;

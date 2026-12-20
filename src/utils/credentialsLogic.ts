@@ -58,17 +58,8 @@ export function resolveQuickJumpRoute(rawQuery: string): QuickJumpTarget {
   if (q.includes('resume') || q.includes('cv')) {
     return { page: 'home', sectionId: 'resume-download' };
   }
-  if (q.includes('certif') || q.includes('certificate')) {
-    return { page: 'home', sectionId: 'certifications' };
-  }
-  if (q.includes('achieve') || q.includes('award') || q.includes('milestone')) {
-    return { page: 'home', sectionId: 'achievements' };
-  }
-  if (q.includes('exp') || q.includes('career') || q.includes('role')) {
-    return { page: 'home', sectionId: 'experience' };
-  }
   if (q.includes('skill') || q.includes('stack') || q.includes('tech')) {
-    return { page: 'home', sectionId: 'skills' };
+    return { page: 'about' };
   }
   if (q.includes('about') || q.includes('intro') || q.includes('story') || q.includes('tool')) {
     return { page: 'about' };

@@ -18,7 +18,7 @@ import {
   type SocialProfileCardItem,
   type StartupItem,
   type TestimonialItem,
-} from './portfolio';
+} from './portfolio.ts';
 
 export type PublishState = 'published' | 'draft' | 'scheduled';
 

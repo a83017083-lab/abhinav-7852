@@ -19,11 +19,11 @@ import {
   verifyRecoveryCode,
   verifyToken,
   verifyTotpCode,
-} from './adminAuth';
-import { getNextScheduledItem, normalizePublishState } from './cmsHelpers';
-import { CmsStore, type StoredAdminAuth } from './cmsStore';
+} from './adminAuth.ts';
+import { getNextScheduledItem, normalizePublishState } from './cmsHelpers.ts';
+import { CmsStore, type StoredAdminAuth } from './cmsStore.ts';
 import { bridgePublicInquiryToLead } from './crmService.ts';
-import type { AdminInquiryStatus, SiteContent } from '../data/siteContent';
+import type { AdminInquiryStatus, SiteContent } from '../data/siteContent.ts';
 
 interface AuthenticatedRequest extends Request {
   adminUser?: {

@@ -363,11 +363,13 @@ export function isSafePublicUrl(url: string): boolean {
 
 export class SlidingWindowLimiter {
   private readonly hits = new Map<string, number[]>();
+  private readonly maxAttempts: number;
+  private readonly windowMs: number;
 
-  constructor(
-    private readonly maxAttempts: number,
-    private readonly windowMs: number
-  ) {}
+  constructor(maxAttempts: number, windowMs: number) {
+    this.maxAttempts = maxAttempts;
+    this.windowMs = windowMs;
+  }
 
   check(key: string, nowMs: number = Date.now()): { allowed: boolean; retryAfterSec: number } {
     const cutoff = nowMs - this.windowMs;

@@ -26,9 +26,6 @@ import {
   Zap,
 } from 'lucide-react';
 import {
-  ACHIEVEMENTS,
-  CERTIFICATIONS,
-  EXPERIENCES,
   PERSONAL_PROFILE,
   STOCK_IMAGES,
   type ProjectItem,
@@ -59,7 +56,6 @@ import { InteractiveSkylineFooter } from './components/InteractiveSkylineFooter'
 import { TrainWindowJourney } from './components/TrainWindowJourney';
 import { SocialProfileCards } from './components/SocialProfileCards';
 import { SystemsAndNotesSection } from './components/SystemsAndNotesSection';
-import { CredentialsSection } from './components/CredentialsSection';
 import {
   AmbientCursorGlow,
   CountUpStat,
@@ -907,18 +903,6 @@ export default function App() {
                   </div>
                   </ScrollParallax>
                 </section>}
-
-                {/* EXPERIENCE, SKILLS, CERTIFICATIONS & ACHIEVEMENTS */}
-                <CredentialsSection
-                  experiences={EXPERIENCES}
-                  skillCategories={siteContent.skillCategories}
-                  certifications={CERTIFICATIONS}
-                  achievements={ACHIEVEMENTS}
-                  onSelectSkill={(skillName) => {
-                    setActiveSkillFilter(skillName);
-                    navigateToPage('work');
-                  }}
-                />
 
                 {/* TESTIMONIALS — Collaborator & Client Feedback (Admin Toggleable) */}
                 {siteContent.sectionVisibility.showTestimonials &&
