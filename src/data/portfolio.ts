@@ -160,6 +160,38 @@ export interface SocialProfileCardItem {
   metrics: SocialProfileMetric[];
 }
 
+export interface CertificationItem {
+  id: string;
+  title: string;
+  issuer: string;
+  dateLabel: string;
+  category: string;
+  summary: string;
+  imageUrl?: string;
+  verifyUrl?: string;
+  credentialId?: string;
+}
+
+export interface AchievementItem {
+  id: string;
+  number: string;
+  title: string;
+  metric: string;
+  timeframe: string;
+  summary: string;
+}
+
+export interface ExperienceItem {
+  id: string;
+  role: string;
+  organization: string;
+  period: string;
+  type: string;
+  isCurrent?: boolean;
+  summary: string;
+  highlights: string[];
+}
+
 export const STOCK_IMAGES = {
   workspace: '/assets/covers/ai-customer-support-agent.svg',
   micStudio: '/assets/covers/ai-voice-agent.svg',
@@ -1291,5 +1323,135 @@ export const TESTIMONIALS: TestimonialItem[] = [
     role: 'Product Manager',
     company: 'Northline Digital',
     isPlaceholder: false,
+  },
+];
+
+export const EXPERIENCES: ExperienceItem[] = [
+  {
+    id: 'exp-vectora-ai',
+    role: 'Co-Founder & AI Automation Builder',
+    organization: 'VECTORA AI (Vectorai.tech)',
+    period: '2026 – Present',
+    type: 'Startup',
+    isCurrent: true,
+    summary:
+      'Co-building an AI solutions and automation venture alongside Founder Utkarsh to turn repetitive business bottlenecks into reliable automated pipelines.',
+    highlights: [
+      'Architects WhatsApp AI, customer support, and voice agent workflows using n8n and LLM APIs.',
+      'Designs webhook, CRM, and Google Sheets integrations with schema validation and human escalation.',
+    ],
+  },
+  {
+    id: 'exp-s3ai-plus',
+    role: 'Founder & AI Builder',
+    organization: 'S³AI+',
+    period: '2026 – Present',
+    type: 'Venture',
+    isCurrent: true,
+    summary:
+      'Leading early-stage R&D on lightweight automation utilities, conversational agents, and practical developer workflows.',
+    highlights: [
+      'Moves ideas quickly from problem mapping and prompt design to working prototypes.',
+      'Tests OpenAI, Claude, and Gemini APIs for reliability, latency, and structured JSON output.',
+    ],
+  },
+  {
+    id: 'exp-independent-dev',
+    role: 'Python & Full-Stack AI/ML Developer',
+    organization: 'Independent & Client Builds',
+    period: '2026',
+    type: 'Engineering',
+    isCurrent: false,
+    summary:
+      'Built and shipped practical web products and end-to-end automation systems covering AI agents, inbox triage, and data processing.',
+    highlights: [
+      'Launched ZapLink live on Vercel (zaplink-lemon.vercel.app) with clean responsive UX.',
+      'Delivered 11 AI agent, CRM, lead-generation, and data automation blueprints.',
+    ],
+  },
+  {
+    id: 'exp-ncc',
+    role: 'Cadet',
+    organization: 'National Cadet Corps (NCC)',
+    period: '2025 – Dec 2026',
+    type: 'Leadership',
+    isCurrent: false,
+    summary:
+      'Completed NCC tenure focused on discipline, structured teamwork, and calm execution under pressure alongside technical studies.',
+    highlights: [
+      'Strengthened leadership, punctuality, and collaborative problem solving.',
+    ],
+  },
+];
+
+export const CERTIFICATIONS: CertificationItem[] = [
+  {
+    id: 'cert-bcc',
+    title: 'Basic Computer Course (BCC)',
+    issuer: 'Computer Literacy Certification',
+    dateLabel: 'Mid 2025',
+    category: 'Foundations',
+    summary:
+      'Completed foundational training covering core computing concepts, digital workflows, and practical system literacy.',
+    imageUrl: '',
+  },
+  {
+    id: 'cert-ncc',
+    title: 'National Cadet Corps (NCC)',
+    issuer: 'National Cadet Corps',
+    dateLabel: '2025 – Dec 2026',
+    category: 'Leadership',
+    summary:
+      'Recognized participation in NCC training focused on discipline, leadership, teamwork, and civic service.',
+    imageUrl: '',
+  },
+  {
+    id: 'cert-python-aiml',
+    title: 'Python & Full-Stack AI / ML',
+    issuer: 'Applied Technical Training',
+    dateLabel: '2026',
+    category: 'AI & Engineering',
+    summary:
+      'Focused training covering Python backend logic, full-stack web workflows, LLM APIs, and n8n automation systems.',
+    imageUrl: '',
+  },
+];
+
+export const ACHIEVEMENTS: AchievementItem[] = [
+  {
+    id: 'ach-zaplink',
+    number: '01',
+    title: 'Shipped ZapLink Live on Vercel',
+    metric: '4 days to launch',
+    timeframe: 'Nov 2026',
+    summary:
+      'Designed, built, and deployed a fast, zero-friction URL shortener live at zaplink-lemon.vercel.app.',
+  },
+  {
+    id: 'ach-vectora',
+    number: '02',
+    title: 'Co-Founded VECTORA AI',
+    metric: 'Vectorai.tech',
+    timeframe: '2026',
+    summary:
+      'Co-building an AI and workflow automation venture delivering practical systems alongside Founder Utkarsh.',
+  },
+  {
+    id: 'ach-systems',
+    number: '03',
+    title: 'Built 11 AI & Automation Systems',
+    metric: '11 shipped builds',
+    timeframe: '2026',
+    summary:
+      'Engineered end-to-end prototypes across WhatsApp bots, voice AI loops, email triage, CRM sync, and data pipelines.',
+  },
+  {
+    id: 'ach-ncc',
+    number: '04',
+    title: 'Completed NCC Journey',
+    metric: 'Leadership & Discipline',
+    timeframe: '2025 – Dec 2026',
+    summary:
+      'Balanced National Cadet Corps training and teamwork commitments while actively building software products.',
   },
 ];

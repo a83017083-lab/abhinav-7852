@@ -5,15 +5,12 @@ import {
   Bot,
   ChevronRight,
   Cpu,
-  Layers,
   Mic,
   ShieldCheck,
   Workflow,
 } from 'lucide-react';
 import {
-  JOURNAL_ENTRIES,
   PROJECTS,
-  type JournalEntry,
   type ProjectItem,
 } from '../data/portfolio';
 import { EASE_SMOOTH, Reveal, RevealLine, SpotlightCard } from './MotionPrimitives';
@@ -179,28 +176,23 @@ const SYSTEM_BLUEPRINTS: SystemBlueprint[] = [
 
 interface SystemsAndNotesSectionProps {
   onSelectProject: (project: ProjectItem) => void;
-  onOpenNote?: (slug: string) => void;
   onApplyEstimate?: (estimate: ClientEstimateBreakdown) => void;
   projects?: ProjectItem[];
-  journalEntries?: JournalEntry[];
   showBlueprints?: boolean;
   showFieldNotes?: boolean;
 }
 
 export const SystemsAndNotesSection: React.FC<SystemsAndNotesSectionProps> = ({
   onSelectProject,
-  onOpenNote,
   onApplyEstimate,
   projects,
-  journalEntries,
   showBlueprints = true,
-  showFieldNotes = true,
+  showFieldNotes = false,
 }) => {
   const [activeBlueprintId, setActiveBlueprintId] = useState<string>(SYSTEM_BLUEPRINTS[0].id);
   const [activeStageIdx, setActiveStageIdx] = useState<number>(0);
 
   const activeProjects = projects && projects.length > 0 ? projects : PROJECTS;
-  const activeNotes = journalEntries && journalEntries.length > 0 ? journalEntries : JOURNAL_ENTRIES;
 
   const activeBlueprint =
     SYSTEM_BLUEPRINTS.find((bp) => bp.id === activeBlueprintId) ?? SYSTEM_BLUEPRINTS[0];
@@ -216,7 +208,7 @@ export const SystemsAndNotesSection: React.FC<SystemsAndNotesSectionProps> = ({
     if (match) onSelectProject(match);
   };
 
-  if (!showBlueprints && !showFieldNotes) return null;
+  if (!showBlueprints && !onApplyEstimate) return null;
 
   return (
     <div className="mt-20 space-y-20">
@@ -413,87 +405,8 @@ export const SystemsAndNotesSection: React.FC<SystemsAndNotesSectionProps> = ({
       ================================================================== */}
       {onApplyEstimate && <ClientEstimatorSection onApplyEstimate={onApplyEstimate} />}
 
-      {/* =================================================================
-          PART 3: BUILDER'S FIELD NOTES ("Notes from building.")
-      ================================================================== */}
-      {showFieldNotes && <div data-testid="builder-notes">
-        <div className="mx-auto max-w-2xl text-center">
-          <Reveal y={14}>
-            <p className="font-mono text-[10.5px] tracking-[0.18em] text-[var(--accent)] uppercase">
-              Field Notes
-            </p>
-          </Reveal>
-          <h3 className="font-serif-editorial mt-2 text-4xl leading-[1.06] text-[var(--ink)] sm:text-5xl">
-            <RevealLine delay={0.08}>
-              Notes from <em className="italic text-[var(--accent)]">building.</em>
-            </RevealLine>
-          </h3>
-          <Reveal delay={0.14} y={14}>
-            <p className="mt-3 text-sm leading-relaxed text-[var(--muted)]">
-              Practical lessons collected while shipping live web products, AI agents, and early
-              ventures.
-            </p>
-          </Reveal>
-        </div>
-
-        <div className="mt-10 grid grid-cols-1 gap-5 md:grid-cols-2">
-          {activeNotes.map((entry, idx) => (
-            <Reveal key={entry.id} delay={idx * 0.07} y={20}>
-              <SpotlightCard className="h-full p-6 sm:p-7">
-                <article className="flex h-full flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="inline-flex items-center gap-1.5 font-mono text-[10px] tracking-[0.15em] text-[var(--accent)] uppercase">
-                        <Layers className="h-3 w-3" />
-                        <span>{entry.topic}</span>
-                      </span>
-                      <span className="font-mono text-[10px] tracking-[0.12em] text-[var(--muted)] uppercase">
-                        0{idx + 1}
-                      </span>
-                    </div>
-
-                    <h4 className="font-serif-editorial mt-3 text-3xl leading-tight text-[var(--ink)]">
-                      {entry.title}
-                    </h4>
-
-                    <p className="mt-2.5 text-sm leading-relaxed text-[var(--muted)]">
-                      {entry.summary}
-                    </p>
-                  </div>
-
-                  <ul className="mt-5 space-y-2 border-t border-[var(--border)] pt-4 text-xs leading-relaxed text-[var(--ink-soft)]">
-                    {entry.notes.map((note) => (
-                      <li key={note} className="flex items-start gap-2">
-                        <span
-                          aria-hidden="true"
-                          className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"
-                        />
-                        <span>{note}</span>
-                      </li>
-                    ))}
-                  </ul>
-
-                  {onOpenNote && (
-                    <div className="mt-4 pt-3 border-t border-[var(--border)]">
-                      <a
-                        href={`/notes/${entry.slug || entry.id}`}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          onOpenNote(entry.slug || entry.id);
-                        }}
-                        className="group inline-flex items-center gap-1.5 font-mono text-[10.5px] font-medium tracking-[0.14em] text-[var(--accent)] uppercase"
-                      >
-                        <span>Read full note</span>
-                        <ArrowUpRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-                      </a>
-                    </div>
-                  )}
-                </article>
-              </SpotlightCard>
-            </Reveal>
-          ))}
-        </div>
-      </div>}
+      {/* Field Notes page removed per user request */}
+      {false && showFieldNotes && <div />}
     </div>
   );
 };

@@ -9,7 +9,6 @@ const NAV_ITEMS = [
   { id: 'about', num: '01', label: 'About' },
   { id: 'work', num: '02', label: 'Work' },
   { id: 'now', num: '03', label: 'Now' },
-  { id: 'notes', num: '04', label: 'Notes' },
 ] as const;
 
 interface NavbarProps {

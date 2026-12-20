@@ -26,6 +26,9 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  ACHIEVEMENTS,
+  CERTIFICATIONS,
+  EXPERIENCES,
   PERSONAL_PROFILE,
   STOCK_IMAGES,
   type ProjectItem,
@@ -46,20 +49,17 @@ import {
   type ContactFormValues,
 } from './utils/portfolioLogic';
 import type { ClientEstimateBreakdown } from './utils/clientEstimator';
-import { getFeaturedProjects } from './utils/projectModalLogic';
 import { LoadingScreen } from './components/LoadingScreen';
 import { Navbar } from './components/Navbar';
 import { S3AiLogo, VectoraLogo, ZapLinkLogo } from './components/BrandMarks';
 import { ZapLinkLiveFrame } from './components/ProjectVisuals';
-import { FeaturedProjectsSection } from './components/FeaturedProjectsSection';
 import { ProjectDetailModal } from './components/ProjectDetailModal';
 import { ProjectCoverflowSlider } from './components/ProjectCoverflowSlider';
 import { InteractiveSkylineFooter } from './components/InteractiveSkylineFooter';
 import { TrainWindowJourney } from './components/TrainWindowJourney';
 import { SocialProfileCards } from './components/SocialProfileCards';
 import { SystemsAndNotesSection } from './components/SystemsAndNotesSection';
-import { WorkWithMeSection } from './components/WorkWithMeSection';
-import { NotesPage } from './components/NotesPage';
+import { CredentialsSection } from './components/CredentialsSection';
 import {
   AmbientCursorGlow,
   CountUpStat,
@@ -75,42 +75,35 @@ import {
   Tilt3D,
 } from './components/MotionPrimitives';
 
-type PageRoute = 'home' | 'about' | 'work' | 'now' | 'notes' | 'contact';
+type PageRoute = 'home' | 'about' | 'work' | 'now' | 'contact';
 
 const ROUTE_PATHS: Record<PageRoute, string> = {
   home: '/',
   about: '/about',
   work: '/work',
   now: '/now',
-  notes: '/notes',
   contact: '/contact',
 };
 
-function parseLocationState(): { page: PageRoute; noteSlug: string | null } {
-  if (typeof window === 'undefined') return { page: 'home', noteSlug: null };
+function parseLocationState(): { page: PageRoute } {
+  if (typeof window === 'undefined') return { page: 'home' };
   const rawPath = window.location.pathname.replace(/\/+$/, '');
   const lower = rawPath.toLowerCase();
-  if (lower === '/about') return { page: 'about', noteSlug: null };
-  if (lower === '/work') return { page: 'work', noteSlug: null };
-  if (lower === '/now') return { page: 'now', noteSlug: null };
-  if (lower === '/contact') return { page: 'contact', noteSlug: null };
-  if (lower === '/notes') return { page: 'notes', noteSlug: null };
-  if (lower.startsWith('/notes/')) {
-    const slug = decodeURIComponent(rawPath.slice('/notes/'.length)).trim();
-    return { page: 'notes', noteSlug: slug || null };
-  }
+  if (lower === '/about') return { page: 'about' };
+  if (lower === '/work') return { page: 'work' };
+  if (lower === '/now') return { page: 'now' };
+  if (lower === '/contact') return { page: 'contact' };
 
   const rawHash = window.location.hash.replace(/^#/, '').toLowerCase();
   if (
     rawHash === 'about' ||
     rawHash === 'work' ||
     rawHash === 'now' ||
-    rawHash === 'notes' ||
     rawHash === 'contact'
   ) {
-    return { page: rawHash, noteSlug: null };
+    return { page: rawHash };
   }
-  return { page: 'home', noteSlug: null };
+  return { page: 'home' };
 }
 
 function resolveInitialTheme(): boolean {
@@ -180,7 +173,6 @@ export default function App() {
   const [isLoading, setIsLoading] = useState<boolean>(() => !shouldSkipIntro());
   const [isDark, setIsDark] = useState<boolean>(() => resolveInitialTheme());
   const [currentPage, setCurrentPage] = useState<PageRoute>(initialLoc.page);
-  const [activeNoteSlug, setActiveNoteSlug] = useState<string | null>(initialLoc.noteSlug);
   const [activeSkillFilter, setActiveSkillFilter] = useState<string | null>(null);
   const [activeProject, setActiveProject] = useState<ProjectItem | null>(null);
   const [showLiveZapLinkEmbed, setShowLiveZapLinkEmbed] = useState(false);
@@ -243,17 +235,11 @@ export default function App() {
 
   // Sync unique browser title, meta description, OG/Twitter tags, and canonical URL per route
   useEffect(() => {
-    const activeNote =
-      currentPage === 'notes' && activeNoteSlug
-        ? siteContent.journalEntries.find((n) => (n.slug || n.id) === activeNoteSlug)
-        : null;
-
     const routeTitles: Record<PageRoute, string> = {
       home: siteContent.seo.homeTitle || 'Abhinav Kumar Studio — AI Systems, Agents & Ventures',
       about: siteContent.seo.aboutTitle || 'About · Abhinav Kumar Studio',
       work: siteContent.seo.workTitle || 'Work · Abhinav Kumar Studio — AI Agents, Automations & ZapLink',
       now: siteContent.seo.nowTitle || 'Now · Abhinav Kumar Studio — VECTORA AI & S³AI+',
-      notes: siteContent.seo.notesTitle || 'Notes · Abhinav Kumar Studio — AI Systems & Automation',
       contact: siteContent.seo.contactTitle || 'Contact · Abhinav Kumar Studio — Start a Build',
     };
 
@@ -271,21 +257,15 @@ export default function App() {
       now:
         siteContent.seo.nowDescription ||
         'What Abhinav Kumar Studio is building right now: VECTORA AI (Vectorai.tech), S³AI+, services, and practical AI builds.',
-      notes:
-        siteContent.seo.notesDescription ||
-        'Short technical notes by Abhinav Kumar on building reliable AI workflows, agents, n8n pipelines, and focused web apps.',
       contact:
         siteContent.seo.contactDescription ||
         'Work with Abhinav Kumar Studio on WhatsApp AI agents, business workflow automation, or custom AI web apps.',
     };
 
-    const nextTitle = activeNote ? `${activeNote.title} · Notes · Abhinav Kumar Studio` : routeTitles[currentPage];
-    const nextDesc = activeNote ? activeNote.summary : routeDescriptions[currentPage];
+    const nextTitle = routeTitles[currentPage];
+    const nextDesc = routeDescriptions[currentPage];
     const nextOgImage = resolveMediaUrl(siteContent.seo.ogImage || '/assets/og/og-portfolio.png');
-    const canonicalPath =
-      currentPage === 'notes' && activeNoteSlug
-        ? `/notes/${encodeURIComponent(activeNoteSlug)}`
-        : ROUTE_PATHS[currentPage];
+    const canonicalPath = ROUTE_PATHS[currentPage];
     const canonicalUrl = `${window.location.origin}${canonicalPath}`;
 
     document.title = nextTitle;
@@ -316,14 +296,13 @@ export default function App() {
       document.head.appendChild(canonicalEl);
     }
     canonicalEl.setAttribute('href', canonicalUrl);
-  }, [currentPage, activeNoteSlug, siteContent.seo, siteContent.journalEntries]);
+  }, [currentPage, siteContent.seo]);
 
   // Listen to browser Back / Forward navigation
   useEffect(() => {
     const handlePopState = () => {
       const loc = parseLocationState();
       setCurrentPage(loc.page);
-      setActiveNoteSlug(loc.noteSlug);
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
@@ -355,7 +334,6 @@ export default function App() {
       target === 'about' ||
       target === 'work' ||
       target === 'now' ||
-      target === 'notes' ||
       target === 'contact'
         ? target
         : 'home';
@@ -366,7 +344,6 @@ export default function App() {
         ? 'home'
         : requested;
 
-    setActiveNoteSlug(null);
     setCurrentPage((prev) => {
       const nextUrl = ROUTE_PATHS[nextRoute];
       const currentSearch = window.location.search;
@@ -381,26 +358,28 @@ export default function App() {
     });
   }, [isChapterPublished]);
 
-  const navigateToNote = useCallback((slug: string) => {
-    const clean = slug.trim();
-    const nextUrl = `/notes/${encodeURIComponent(clean)}`;
-    const currentSearch = window.location.search;
-    if (window.location.pathname !== nextUrl) {
-      window.history.pushState({ page: 'notes', noteSlug: clean }, '', `${nextUrl}${currentSearch}`);
-    }
-    setActiveNoteSlug(clean);
-    setCurrentPage('notes');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const handleJumpToSection = useCallback(
+    (sectionId: string) => {
+      const scrollNow = () => {
+        const el = document.getElementById(sectionId);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      };
 
-  const handleStartBuildFromService = useCallback(
-    (serviceTitle?: string) => {
-      if (serviceTitle) {
-        setFormValues((prev) => ({ ...prev, subject: serviceTitle }));
+      if (sectionId === 'resume-download') {
+        scrollNow();
+        return;
       }
-      navigateToPage('contact');
+
+      if (currentPage !== 'home') {
+        navigateToPage('home');
+        window.setTimeout(scrollNow, 380);
+      } else {
+        scrollNow();
+      }
     },
-    [navigateToPage]
+    [currentPage, navigateToPage]
   );
 
   const handleApplyClientEstimate = useCallback(
@@ -421,11 +400,6 @@ export default function App() {
     const filtered = filterProjects(siteContent.projects, 'All', activeSkillFilter);
     return filtered.length > 0 ? filtered : siteContent.projects;
   }, [activeSkillFilter, siteContent.projects]);
-
-  const featuredProjects = useMemo(
-    () => getFeaturedProjects(siteContent.projects, 3),
-    [siteContent.projects]
-  );
 
   const featuredZapLink = siteContent.projects.find((p) => p.id === 'zaplink');
 
@@ -879,7 +853,7 @@ export default function App() {
                               What I&apos;ve built
                             </h3>
                             <p className="mt-2 max-w-[225px] text-xs leading-relaxed text-[var(--muted)]">
-                              3D project showcase, ZapLink live on Vercel, system blueprints &amp; notes.
+                              3D project showcase, ZapLink live on Vercel &amp; system blueprints.
                             </p>
                           </div>
                           <span className="relative z-10 inline-flex items-center gap-1.5 font-mono text-[10.5px] font-medium tracking-[0.14em] text-[var(--ink-soft)] uppercase">
@@ -934,23 +908,17 @@ export default function App() {
                   </ScrollParallax>
                 </section>}
 
-                {/* FEATURED PROJECTS — Clickable Case Study Cards Opening ProjectDetailModal */}
-                <FeaturedProjectsSection
-                  projects={featuredProjects}
-                  onSelectProject={(project) => setActiveProject(project)}
-                  onViewAllWork={() => navigateToPage('work')}
+                {/* EXPERIENCE, SKILLS, CERTIFICATIONS & ACHIEVEMENTS */}
+                <CredentialsSection
+                  experiences={EXPERIENCES}
+                  skillCategories={siteContent.skillCategories}
+                  certifications={CERTIFICATIONS}
+                  achievements={ACHIEVEMENTS}
+                  onSelectSkill={(skillName) => {
+                    setActiveSkillFilter(skillName);
+                    navigateToPage('work');
+                  }}
                 />
-
-                {/* WORK WITH ME — Fixed-Scope Services, Deliverables, Starting Prices & Live Availability */}
-                {siteContent.sectionVisibility.showWorkWithMe !== false && (
-                  <WorkWithMeSection
-                    services={siteContent.services}
-                    availabilityText={
-                      siteContent.profile.availabilityText || siteContent.footer.availabilityText
-                    }
-                    onStartBuild={handleStartBuildFromService}
-                  />
-                )}
 
                 {/* TESTIMONIALS — Collaborator & Client Feedback (Admin Toggleable) */}
                 {siteContent.sectionVisibility.showTestimonials &&
@@ -1380,15 +1348,13 @@ export default function App() {
                     </Reveal>
                   )}
 
-                  {/* Interactive System Blueprints + Client Project Estimator + Builder's Field Notes */}
+                  {/* Interactive System Blueprints + Client Project Estimator */}
                   <SystemsAndNotesSection
                     onSelectProject={(project) => setActiveProject(project)}
-                    onOpenNote={navigateToNote}
                     onApplyEstimate={handleApplyClientEstimate}
                     projects={siteContent.projects}
-                    journalEntries={siteContent.journalEntries}
                     showBlueprints={siteContent.sectionVisibility.showSystemBlueprints}
-                    showFieldNotes={siteContent.sectionVisibility.showFieldNotes}
+                    showFieldNotes={false}
                   />
 
                   {/* Chapter Navigation matching Reference (Previous About me | Next · Chapter 03) */}
@@ -1622,27 +1588,7 @@ export default function App() {
               </motion.div>
             )}
 
-            {/* =================================================================
-                PAGE 04 — NOTES (/notes & /notes/:slug)
-                Short Technical Notes with Individual Post Pages for Search Traffic
-            ================================================================== */}
-            {currentPage === 'notes' && (
-              <motion.div
-                key={`page-notes-${activeNoteSlug || 'index'}`}
-                initial={{ opacity: 0, y: 18 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -14 }}
-                transition={{ duration: 0.34, ease: EASE_SMOOTH }}
-              >
-                <NotesPage
-                  entries={siteContent.journalEntries}
-                  activeSlug={activeNoteSlug}
-                  onSelectNote={navigateToNote}
-                  onBackToIndex={() => navigateToPage('notes')}
-                  onNavigateContact={() => navigateToPage('contact')}
-                />
-              </motion.div>
-            )}
+            {/* Notes page removed per user request */}
 
             {/* =================================================================
                 PAGE 05 — CONTACT (/contact)
@@ -2046,6 +1992,7 @@ export default function App() {
         {/* Signature Editorial Footer + Interactive Cursor-Lit Skyline Illustration */}
         <InteractiveSkylineFooter
           onNavigate={navigateToPage}
+          onJumpToSection={handleJumpToSection}
           onCopyEmail={handleCopyEmail}
           copiedEmail={copiedEmail}
           siteContent={siteContent}

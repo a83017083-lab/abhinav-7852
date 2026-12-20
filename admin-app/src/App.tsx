@@ -1,27 +1,40 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  Bell,
   BookOpen,
+  Bot,
   Briefcase,
-  CalendarClock,
   Check,
-  Compass,
+  CheckCheck,
+  CheckSquare,
+  ChevronDown,
+  Cpu,
   ExternalLink,
   Eye,
+  FileText,
   FolderKanban,
+  Globe,
   Image as ImageIcon,
-  Inbox,
+  KeyRound,
   LayoutDashboard,
   LogOut,
+  Mail,
   Menu,
   Moon,
+  PenSquare,
+  Plus,
+  Receipt,
   Save,
   Search,
   Settings,
   ShieldCheck,
-  Sliders,
   Sun,
-  User,
+  TrendingUp,
+  UserCircle,
+  UserPlus,
+  Users,
+  Workflow,
   X,
 } from 'lucide-react';
 import {
@@ -44,58 +57,162 @@ import {
   VenturesAndNowEditor,
 } from './components/ContentEditors';
 import { MediaLibraryPanel, MediaPickerModal } from './components/MediaLibraryPanel';
-import { InquiriesCrmPanel, SecurityAndBackupsPanel } from './components/SecurityAndInquiries';
 import { VisitorPreviewModal } from './components/VisitorPreviewModal';
+import { OverviewModule } from './components/OverviewModule';
+import { LeadsCrmModule } from './components/LeadsCrmModule';
+import {
+  ClientsModule,
+  ContactsModule,
+  DealsModule,
+  ProjectsModule,
+  ServicesModule,
+} from './components/BusinessModules';
+import {
+  CommunicationsModule,
+  InvoicesModule,
+  ProposalsDocumentsModule,
+  TasksMeetingsModule,
+} from './components/OperationsModules';
+import {
+  AiAssistantModule,
+  ApiManagementModule,
+  AutomationCenterModule,
+  ContentManagementModule,
+  KnowledgeBaseModule,
+  N8nIntegrationsModule,
+} from './components/AiAndAutomationModules';
+import { ActivityLogsModule, SettingsModule } from './components/SystemModules';
+import {
+  ADMIN_NAV_ITEMS,
+  formatShortDate,
+  type AdminModuleId,
+  type NotificationItem,
+} from './crmTypes';
 import type {
   AdminDashboardPayload,
-  AdminTabId,
   AuditLogEntry,
   BackendHealthStatus,
   MediaAsset,
   SiteContent,
 } from './types';
 
-const NAV_ITEMS: Array<{ id: AdminTabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'inquiries', label: 'Inquiries CRM', icon: Inbox },
-  { id: 'profile', label: 'Profile & Chapters', icon: User },
-  { id: 'projects', label: 'Projects & Versions', icon: FolderKanban },
-  { id: 'media', label: 'Media Library', icon: ImageIcon },
-  { id: 'journey', label: 'About & Top 7', icon: Compass },
-  { id: 'ventures', label: 'Services, Quotes & Now', icon: Briefcase },
-  { id: 'skills', label: 'Skills, Notes & Social', icon: BookOpen },
-  { id: 'sections', label: 'Sections & SEO', icon: Sliders },
-  { id: 'security', label: 'Security & Logs', icon: ShieldCheck },
+const MODULE_ICONS: Record<AdminModuleId, React.ComponentType<{ className?: string }>> = {
+  overview: LayoutDashboard,
+  'portfolio-cms': Globe,
+  leads: UserPlus,
+  contacts: Users,
+  clients: UserCircle,
+  deals: TrendingUp,
+  projects: FolderKanban,
+  services: Briefcase,
+  proposals: FileText,
+  invoices: Receipt,
+  tasks: CheckSquare,
+  communications: Mail,
+  'ai-assistant': Bot,
+  automation: Cpu,
+  n8n: Workflow,
+  api: KeyRound,
+  content: PenSquare,
+  'knowledge-base': BookOpen,
+  media: ImageIcon,
+  settings: Settings,
+  'activity-logs': Activity,
+};
+
+type CmsSubTab = 'profile' | 'projects' | 'journey' | 'ventures' | 'skills' | 'sections';
+
+const CMS_SUB_TABS: Array<{ id: CmsSubTab; label: string }> = [
+  { id: 'profile', label: 'Profile & Hero' },
+  { id: 'projects', label: 'Projects & Versions' },
+  { id: 'journey', label: 'About & Top 7' },
+  { id: 'ventures', label: 'Services, Quotes & Now' },
+  { id: 'skills', label: 'Skills & Social' },
+  { id: 'sections', label: 'Sections & SEO' },
 ];
 
+const NAV_GROUPS: Array<'Workspace' | 'CRM & Sales' | 'Delivery' | 'AI & Automation' | 'System'> = [
+  'Workspace',
+  'CRM & Sales',
+  'Delivery',
+  'AI & Automation',
+  'System',
+];
+
+interface SearchHit {
+  type: string;
+  id: string;
+  title: string;
+  subtitle?: string;
+}
+
+const THEME_KEY = 'abhinav_admin_theme_v1';
+
 export default function App() {
-  const [isDark, setIsDark] = useState(true);
+  const [isDark, setIsDark] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(THEME_KEY) === 'dark';
+    } catch {
+      return false;
+    }
+  });
   const [session, setSession] = useState<StoredAdminSession | null>(() => readStoredSession());
   const [authChecking, setAuthChecking] = useState(true);
   const [dashboard, setDashboard] = useState<AdminDashboardPayload | null>(null);
   const [draft, setDraft] = useState<SiteContent | null>(null);
   const [dirty, setDirty] = useState(false);
-  const [activeTab, setActiveTab] = useState<AdminTabId>('overview');
+  const [activeModule, setActiveModule] = useState<AdminModuleId>('overview');
+  const [cmsSubTab, setCmsSubTab] = useState<CmsSubTab>('profile');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [health, setHealth] = useState<BackendHealthStatus>({ reachable: true });
-  const [locatorQuery, setLocatorQuery] = useState('');
   const [previewOpen, setPreviewOpen] = useState(false);
   const [recoveryBanner, setRecoveryBanner] = useState<string[] | null>(null);
-  const [mediaPickerCallback, setMediaPickerCallback] = useState<((url: string) => void) | null>(
-    null
-  );
+  const [mediaPickerCallback, setMediaPickerCallback] = useState<((url: string) => void) | null>(null);
+  const [overviewRefresh, setOverviewRefresh] = useState(0);
+
+  // Top bar popovers & global search
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [automationConfigured, setAutomationConfigured] = useState<{ connected: number; total: number }>({
+    connected: 0,
+    total: 0,
+  });
+
+  const searchRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
+    try {
+      window.localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light');
+    } catch {
+      // ignore storage errors
+    }
   }, [isDark]);
+
+  // Close popovers on outside click
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (searchRef.current && !searchRef.current.contains(e.target as Node)) {
+        setSearchOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
 
   const showToast = (msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
+    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3600);
   };
 
   const refreshHealth = async () => {
@@ -103,7 +220,28 @@ export default function App() {
     setHealth(h);
   };
 
-  const loadDashboard = async (activeSession: StoredAdminSession) => {
+  const refreshTopbarMeta = async (activeSession: StoredAdminSession) => {
+    try {
+      const [notifRes, intRes] = await Promise.all([
+        adminApiFetch<{ notifications: NotificationItem[] }>('/api/v1/notifications', {
+          token: activeSession.token,
+        }).catch(() => ({ notifications: [] })),
+        adminApiFetch<{ integrations: Array<{ status: string }> }>('/api/v1/settings/integrations', {
+          token: activeSession.token,
+        }).catch(() => ({ integrations: [] })),
+      ]);
+      setNotifications(notifRes.notifications || []);
+      const ints = intRes.integrations || [];
+      setAutomationConfigured({
+        connected: ints.filter((i) => i.status === 'connected').length,
+        total: ints.length,
+      });
+    } catch {
+      // non-fatal
+    }
+  };
+
+  const loadWorkspace = async (activeSession: StoredAdminSession) => {
     setLoading(true);
     setErrorBanner(null);
     try {
@@ -117,6 +255,7 @@ export default function App() {
       setDraft(data.content);
       setDirty(false);
       setHealth(h);
+      void refreshTopbarMeta(activeSession);
     } catch (err) {
       const apiErr = err as Error & { status?: number };
       if (apiErr.status === 401) {
@@ -125,7 +264,7 @@ export default function App() {
         setDashboard(null);
         setDraft(null);
       } else {
-        setErrorBanner(apiErr.message || 'Failed to load admin workspace from shared backend.');
+        setErrorBanner(apiErr.message || 'Unable to connect to the shared backend API.');
         setHealth({ reachable: false });
       }
     } finally {
@@ -133,7 +272,7 @@ export default function App() {
     }
   };
 
-  // Restore existing httpOnly cookie session on initial load
+  // Restore httpOnly cookie session on mount
   useEffect(() => {
     let active = true;
     fetchCookieSession()
@@ -151,22 +290,109 @@ export default function App() {
 
   useEffect(() => {
     if (session) {
-      void loadDashboard(session);
+      void loadWorkspace(session);
     }
   }, [session?.username, session?.expiresAt]);
 
-  // Periodic health check every 45s
   useEffect(() => {
     if (!session) return;
-    const id = window.setInterval(() => void refreshHealth(), 45_000);
+    const id = window.setInterval(() => {
+      void refreshHealth();
+      void refreshTopbarMeta(session);
+    }, 45_000);
     return () => window.clearInterval(id);
   }, [session]);
 
-  const handleSaveContent = async (sectionLabel?: string) => {
+  // Global search across CRM + CMS + nav items
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q || !session) {
+      setSearchHits([]);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      const localNav: SearchHit[] = ADMIN_NAV_ITEMS.filter((n) =>
+        n.label.toLowerCase().includes(q.toLowerCase())
+      ).map((n) => ({
+        type: 'module',
+        id: n.id,
+        title: n.label,
+        subtitle: n.group,
+      }));
+      try {
+        const res = await adminApiFetch<{
+          leads?: Array<{ id: string; fullName: string; email: string }>;
+          clients?: Array<{ id: string; fullName: string; companyName: string }>;
+          projects?: Array<{ id: string; title: string; status: string }>;
+          tasks?: Array<{ id: string; title: string; status: string }>;
+        }>(`/api/v1/search?q=${encodeURIComponent(q)}`, { token: session.token });
+        const remote: SearchHit[] = [
+          ...(res.leads || []).map((l) => ({
+            type: 'leads',
+            id: l.id,
+            title: l.fullName,
+            subtitle: `Lead · ${l.email}`,
+          })),
+          ...(res.clients || []).map((c) => ({
+            type: 'clients',
+            id: c.id,
+            title: c.fullName,
+            subtitle: `Client · ${c.companyName || 'Individual'}`,
+          })),
+          ...(res.projects || []).map((p) => ({
+            type: 'projects',
+            id: p.id,
+            title: p.title,
+            subtitle: `Project · ${p.status}`,
+          })),
+          ...(res.tasks || []).map((t) => ({
+            type: 'tasks',
+            id: t.id,
+            title: t.title,
+            subtitle: `Task · ${t.status}`,
+          })),
+        ];
+        setSearchHits([...remote, ...localNav].slice(0, 10));
+      } catch {
+        setSearchHits(localNav.slice(0, 8));
+      }
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery, session]);
+
+  const handleSaveDraft = async () => {
     if (!session || !draft) return;
     setSaving(true);
     setErrorBanner(null);
     try {
+      await adminApiFetch('/api/v1/portfolio/draft', {
+        method: 'PUT',
+        token: session.token,
+        body: { content: draft },
+      });
+      setDirty(false);
+      showToast('Draft saved. Public portfolio stays unchanged until you click Publish Live.');
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to save portfolio draft.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handlePublishLive = async () => {
+    if (!session || !draft) return;
+    setPublishing(true);
+    setErrorBanner(null);
+    try {
+      await adminApiFetch('/api/v1/portfolio/draft', {
+        method: 'PUT',
+        token: session.token,
+        body: { content: draft },
+      });
+      await adminApiFetch('/api/v1/portfolio/publish', {
+        method: 'POST',
+        token: session.token,
+      });
       const res = await adminApiFetch<{
         content: SiteContent;
         changedFields: string[];
@@ -174,7 +400,7 @@ export default function App() {
       }>('/api/admin/content', {
         method: 'PUT',
         token: session.token,
-        body: { content: draft, sectionLabel: sectionLabel || activeTab },
+        body: { content: draft, sectionLabel: `cms-publish-${cmsSubTab}` },
       });
       setDraft(res.content);
       setDirty(false);
@@ -187,15 +413,24 @@ export default function App() {
             }
           : prev
       );
-      showToast(
-        res.changedFields.length > 0
-          ? `Saved ${res.changedFields.length} field(s) to shared backend.`
-          : 'Saved content to shared backend.'
-      );
+      showToast('Published live to your public portfolio website.');
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Failed to save changes.');
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to publish portfolio changes.');
     } finally {
-      setSaving(false);
+      setPublishing(false);
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    if (!session) return;
+    try {
+      await adminApiFetch('/api/v1/notifications/read-all', {
+        method: 'POST',
+        token: session.token,
+      });
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    } catch {
+      // ignore
     }
   };
 
@@ -207,7 +442,7 @@ export default function App() {
           token: session.token,
         });
       } catch {
-        // ignore network error during logout
+        // ignore logout network errors
       }
     }
     clearStoredSession();
@@ -215,40 +450,27 @@ export default function App() {
     setDashboard(null);
     setDraft(null);
     setDirty(false);
+    setProfileOpen(false);
   };
 
-  // Global Site Locator matches across content
-  const locatorResults = useMemo(() => {
-    const q = locatorQuery.trim().toLowerCase();
-    if (!q || !draft) return [];
-    const hits: Array<{ label: string; category: string; tab: AdminTabId }> = [];
-    for (const p of draft.projects) {
-      if (p.title.toLowerCase().includes(q) || p.shortDescription.toLowerCase().includes(q)) {
-        hits.push({ label: p.title, category: `Project (${p.publishState || 'published'})`, tab: 'projects' });
-      }
-    }
-    for (const n of draft.journalEntries) {
-      if (n.title.toLowerCase().includes(q)) {
-        hits.push({ label: n.title, category: 'Field Note', tab: 'skills' });
-      }
-    }
-    for (const st of draft.startups) {
-      if (st.name.toLowerCase().includes(q)) {
-        hits.push({ label: st.name, category: 'Venture', tab: 'ventures' });
-      }
-    }
-    for (const nav of NAV_ITEMS) {
-      if (nav.label.toLowerCase().includes(q)) {
-        hits.push({ label: nav.label, category: 'Admin Section', tab: nav.id });
-      }
-    }
-    return hits.slice(0, 8);
-  }, [locatorQuery, draft]);
+  const groupedNav = useMemo(
+    () =>
+      NAV_GROUPS.map((group) => ({
+        group,
+        items: ADMIN_NAV_ITEMS.filter((i) => i.group === group),
+      })),
+    []
+  );
+
+  const unreadNotifCount = notifications.filter((n) => !n.isRead).length;
 
   if (authChecking) {
     return (
       <div className="min-h-screen editorial-aura flex items-center justify-center p-6">
-        <p className="font-mono text-xs text-[var(--ink-muted)]">Verifying secure session...</p>
+        <div className="crm-card px-6 py-5 flex items-center gap-3">
+          <div className="w-4 h-4 rounded-full border-2 border-[var(--accent)] border-t-transparent animate-spin" />
+          <p className="font-mono text-xs text-[var(--ink-secondary)]">Verifying secure owner session...</p>
+        </div>
       </div>
     );
   }
@@ -290,262 +512,390 @@ export default function App() {
     setMediaPickerCallback(() => onPicked);
   };
 
-  const publishedProjectsCount =
-    draft?.projects.filter((p) => (p.publishState ?? 'published') === 'published').length ?? 0;
-  const draftProjectsCount =
-    draft?.projects.filter((p) => p.publishState === 'draft').length ?? 0;
-  const scheduledProjectsCount =
-    draft?.projects.filter((p) => p.publishState === 'scheduled').length ?? 0;
-  const unreadInquiries = dashboard?.inquiries.filter((i) => i.status === 'new').length ?? 0;
+  const selectModule = (id: AdminModuleId) => {
+    setActiveModule(id);
+    setMobileNavOpen(false);
+    setQuickOpen(false);
+    setNotifOpen(false);
+    setProfileOpen(false);
+  };
 
-  return (
-    <div className="min-h-screen editorial-aura flex flex-col lg:flex-row">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 backdrop-blur-xl">
-        <div className="p-5 border-b border-[var(--border-subtle)]">
-          <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--accent-gold)]">
-            Abhinav Studio Console
+  const renderSidebarNav = () => (
+    <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto">
+      {groupedNav.map(({ group, items }) => (
+        <div key={group} className="space-y-1">
+          <p className="px-2.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--ink-muted)] mb-1.5">
+            {group}
           </p>
-          <h1 className="font-serif-editorial text-2xl text-[var(--ink-primary)] mt-0.5">
-            Studio <span className="italic text-[var(--accent-gold)]">Console.</span>
-          </h1>
-          <p className="text-[11px] text-[var(--ink-muted)] mt-1 truncate">
-            Signed in as {session.username}
-          </p>
-        </div>
-
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
-            const active = activeTab === id;
+          {items.map((item) => {
+            const Icon = MODULE_ICONS[item.id];
+            const active = activeModule === item.id;
             return (
               <button
-                key={id}
+                key={item.id}
                 type="button"
-                onClick={() => setActiveTab(id)}
-                className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-medium transition-colors ${
+                onClick={() => selectModule(item.id)}
+                className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors ${
                   active
-                    ? 'bg-[var(--accent-gold-bg)] text-[var(--accent-gold)] border border-[var(--accent-gold)]/35'
-                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-page)]/60 border border-transparent'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
+                    : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--ink-primary)]'
                 }`}
               >
-                <span className="flex items-center gap-2.5 truncate">
+                <span className="flex items-center gap-2.5 min-w-0">
                   <Icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{label}</span>
+                  <span className="truncate">{item.label}</span>
                 </span>
-                {id === 'inquiries' && unreadInquiries > 0 && (
-                  <span className="rounded-full bg-[var(--accent-gold)] text-[#141418] px-1.5 py-0.5 font-mono text-[10px] font-bold">
-                    {unreadInquiries}
-                  </span>
-                )}
+                {active && <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />}
               </button>
             );
           })}
-        </nav>
+        </div>
+      ))}
+    </nav>
+  );
 
-        <div className="p-4 border-t border-[var(--border-subtle)] space-y-2">
+  const activeNavMeta = ADMIN_NAV_ITEMS.find((n) => n.id === activeModule);
+
+  return (
+    <div className="min-h-screen bg-[var(--bg-page)] text-[var(--ink-primary)] flex">
+      {/* Desktop Left Sidebar */}
+      <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] sticky top-0 h-screen no-print">
+        <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#2563EB] to-[#7C3AED] text-white flex items-center justify-center font-bold text-sm shadow-sm shrink-0">
+            AK
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm font-bold tracking-tight text-[var(--ink-primary)] truncate">
+              Abhinav Kumar
+            </p>
+            <p className="text-[11px] font-mono text-[var(--ink-muted)] truncate">
+              Private Admin & CRM OS
+            </p>
+          </div>
+        </div>
+
+        {renderSidebarNav()}
+
+        <div className="p-3 border-t border-[var(--border-subtle)] space-y-1.5">
           <a
             href={getPublicSiteUrl()}
             target="_blank"
             rel="noopener noreferrer"
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] px-3 py-2 text-xs text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:border-[var(--accent-gold)]"
+            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-2 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--accent)] transition-colors"
           >
-            <ExternalLink className="w-3.5 h-3.5" /> Open Public Site
+            <ExternalLink className="w-3.5 h-3.5" /> View Public Portfolio
           </a>
           <button
             type="button"
             onClick={() => void handleLogout()}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-500/30 px-3 py-2 text-xs text-rose-400 hover:bg-rose-500/10"
+            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
           >
             <LogOut className="w-3.5 h-3.5" /> Sign Out
           </button>
         </div>
       </aside>
 
-      {/* Mobile Navigation Drawer */}
+      {/* Mobile Drawer */}
       {mobileNavOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden bg-black/75 backdrop-blur-sm flex">
-          <div className="w-72 max-w-[85vw] bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] flex flex-col">
-            <div className="p-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <span className="font-serif-editorial text-2xl text-[var(--ink-primary)]">
-                Studio <span className="italic text-[var(--accent-gold)]">Console.</span>
-              </span>
+        <div className="fixed inset-0 z-50 lg:hidden bg-slate-900/50 backdrop-blur-xs flex no-print">
+          <div className="w-72 max-w-[85vw] bg-[var(--bg-sidebar)] border-r border-[var(--border-subtle)] flex flex-col h-full">
+            <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#2563EB] to-[#7C3AED] text-white flex items-center justify-center font-bold text-xs">
+                  AK
+                </div>
+                <span className="text-sm font-bold text-[var(--ink-primary)]">Admin OS</span>
+              </div>
               <button
                 type="button"
+                aria-label="Close navigation"
                 onClick={() => setMobileNavOpen(false)}
                 className="p-1.5 rounded-lg border border-[var(--border-subtle)] text-[var(--ink-muted)]"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-              {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(id);
-                    setMobileNavOpen(false);
-                  }}
-                  className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-medium ${
-                    activeTab === id
-                      ? 'bg-[var(--accent-gold-bg)] text-[var(--accent-gold)] border border-[var(--accent-gold)]/35'
-                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                  }`}
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span>{label}</span>
-                </button>
-              ))}
-            </nav>
-            <div className="p-3 border-t border-[var(--border-subtle)]">
-              <button
-                type="button"
-                onClick={() => void handleLogout()}
-                className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-500/30 px-3 py-2 text-xs text-rose-400"
-              >
-                <LogOut className="w-3.5 h-3.5" /> Sign Out
-              </button>
-            </div>
+            {renderSidebarNav()}
           </div>
           <div className="flex-1" onClick={() => setMobileNavOpen(false)} />
         </div>
       )}
 
-      {/* Main Content Area */}
+      {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar */}
-        <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 backdrop-blur-xl px-4 sm:px-6 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 flex-1 min-w-[200px]">
+        {/* Top Navigation Bar */}
+        <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-4 sm:px-6 h-16 flex items-center justify-between gap-3 no-print">
+          <div className="flex items-center gap-3 flex-1 min-w-0">
+            <button
+              type="button"
+              aria-label="Open menu"
+              onClick={() => setMobileNavOpen(true)}
+              className="lg:hidden p-2 rounded-lg border border-[var(--border-subtle)] text-[var(--ink-primary)]"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+
+            {/* Global Search */}
+            <div ref={searchRef} className="relative flex-1 max-w-md">
+              <Search className="w-4 h-4 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onFocus={() => setSearchOpen(true)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setSearchOpen(true);
+                }}
+                placeholder="Search leads, clients, projects, modules..."
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] pl-9 pr-3 py-1.5 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)]"
+              />
+              {searchOpen && searchHits.length > 0 && (
+                <div className="absolute left-0 right-0 mt-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xl overflow-hidden z-40">
+                  {searchHits.map((hit, idx) => (
+                    <button
+                      key={`${hit.type}-${hit.id}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        const target =
+                          hit.type === 'module'
+                            ? (hit.id as AdminModuleId)
+                            : (hit.type as AdminModuleId);
+                        selectModule(target);
+                        setSearchQuery('');
+                        setSearchOpen(false);
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left hover:bg-[var(--accent-soft)] flex items-center justify-between gap-2 text-xs"
+                    >
+                      <span className="font-medium text-[var(--ink-primary)] truncate">{hit.title}</span>
+                      <span className="font-mono text-[10px] text-[var(--ink-muted)] shrink-0">
+                        {hit.subtitle}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right Controls */}
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Automation status */}
+            <button
+              type="button"
+              onClick={() => selectModule('n8n')}
+              className="hidden xl:inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] px-2.5 py-1.5 text-[11px] font-mono text-[var(--ink-secondary)] hover:border-[var(--accent)]"
+              title="Integration connection status"
+            >
+              <Workflow className="w-3.5 h-3.5 text-[var(--accent-purple)]" />
+              <span>
+                Integrations {automationConfigured.connected}/{automationConfigured.total || 6}
+              </span>
+            </button>
+
+            {/* System Health */}
+            <button
+              type="button"
+              onClick={() => void refreshHealth()}
+              className={`hidden md:inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-mono ${
+                health.reachable
+                  ? 'border-emerald-300/80 dark:border-emerald-700/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-400'
+                  : 'border-rose-300 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-400'
+              }`}
+              title="API Health Check"
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  health.reachable ? 'bg-emerald-500' : 'bg-rose-500'
+                }`}
+              />
+              <span>{health.reachable ? 'API Online' : 'API Offline'}</span>
+            </button>
+
+            {/* Quick Actions Dropdown */}
+            <div className="relative">
               <button
                 type="button"
-                aria-label="Open menu"
-                onClick={() => setMobileNavOpen(true)}
-                className="lg:hidden p-2 rounded-xl border border-[var(--border-subtle)] text-[var(--ink-primary)]"
+                onClick={() => {
+                  setQuickOpen((v) => !v);
+                  setNotifOpen(false);
+                  setProfileOpen(false);
+                }}
+                className="crm-btn-primary py-1.5 px-3 text-xs"
               >
-                <Menu className="w-4 h-4" />
+                <Plus className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Quick Add</span>
+                <ChevronDown className="w-3 h-3" />
               </button>
-
-              {/* Global Site Locator */}
-              <div className="relative flex-1 max-w-md">
-                <Search className="w-3.5 h-3.5 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={locatorQuery}
-                  onChange={(e) => setLocatorQuery(e.target.value)}
-                  placeholder="Locate project, note, or section..."
-                  className="w-full rounded-full border border-[var(--border-subtle)] bg-[var(--bg-page)] pl-9 pr-3.5 py-1.5 text-xs text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
-                />
-                {locatorResults.length > 0 && (
-                  <div className="absolute left-0 right-0 mt-1.5 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden z-40">
-                    {locatorResults.map((hit, idx) => (
-                      <button
-                        key={`${hit.tab}-${idx}`}
-                        type="button"
-                        onClick={() => {
-                          setActiveTab(hit.tab);
-                          setLocatorQuery('');
-                        }}
-                        className="w-full px-3.5 py-2 text-left text-xs hover:bg-[var(--accent-gold-bg)] flex items-center justify-between gap-2"
-                      >
-                        <span className="text-[var(--ink-primary)] truncate">{hit.label}</span>
-                        <span className="font-mono text-[10px] text-[var(--accent-gold)] shrink-0">
-                          {hit.category}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+              {quickOpen && (
+                <div className="absolute right-0 mt-1.5 w-48 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xl py-1.5 z-40">
+                  {[
+                    { label: 'New Lead', id: 'leads' as AdminModuleId },
+                    { label: 'New Client', id: 'clients' as AdminModuleId },
+                    { label: 'New Project', id: 'projects' as AdminModuleId },
+                    { label: 'New Task', id: 'tasks' as AdminModuleId },
+                    { label: 'Create Invoice', id: 'invoices' as AdminModuleId },
+                    { label: 'Open Portfolio CMS', id: 'portfolio-cms' as AdminModuleId },
+                  ].map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() => selectModule(item.id)}
+                      className="w-full px-3.5 py-2 text-left text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            {/* Notifications */}
+            <div className="relative">
               <button
                 type="button"
-                onClick={() => void refreshHealth()}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border font-mono text-[10px] ${
-                  health.reachable
-                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
-                    : 'border-rose-500/40 bg-rose-500/10 text-rose-400'
-                }`}
-                title="Shared Backend Health Check"
+                aria-label="Notifications"
+                onClick={() => {
+                  setNotifOpen((v) => !v);
+                  setQuickOpen(false);
+                  setProfileOpen(false);
+                }}
+                className="relative p-2 rounded-lg border border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--accent)]"
               >
-                <Activity className="w-3 h-3" />
-                <span className="hidden sm:inline">
-                  {health.reachable ? `Backend Online` : 'Backend Offline'}
-                </span>
-              </button>
-
-              {draft && (
-                <button
-                  type="button"
-                  onClick={() => setPreviewOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-gold)]/45 bg-[var(--accent-gold-bg)] px-3 py-1.5 text-xs font-medium text-[var(--accent-gold)] hover:opacity-90"
-                >
-                  <Eye className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Preview as Visitor</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                disabled={!dirty || saving}
-                onClick={() => void handleSaveContent()}
-                className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-all ${
-                  dirty
-                    ? 'bg-[var(--accent-gold)] text-[#141418] hover:opacity-90'
-                    : 'border border-[var(--border-subtle)] text-[var(--ink-muted)] opacity-60'
-                }`}
-              >
-                {saving ? (
-                  'Saving...'
-                ) : dirty ? (
-                  <>
-                    <Save className="w-3.5 h-3.5" /> Save Changes
-                  </>
-                ) : (
-                  <>
-                    <Check className="w-3.5 h-3.5" /> Synced
-                  </>
+                <Bell className="w-4 h-4" />
+                {unreadNotifCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent)] text-white text-[10px] font-bold flex items-center justify-center">
+                    {unreadNotifCount}
+                  </span>
                 )}
               </button>
+              {notifOpen && (
+                <div className="absolute right-0 mt-1.5 w-80 max-w-[90vw] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xl z-40 overflow-hidden">
+                  <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
+                    <span className="text-xs font-bold text-[var(--ink-primary)]">Notifications</span>
+                    {unreadNotifCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void handleMarkAllRead()}
+                        className="text-[11px] font-medium text-[var(--accent)] flex items-center gap-1 hover:underline"
+                      >
+                        <CheckCheck className="w-3.5 h-3.5" /> Mark all read
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-72 overflow-y-auto divide-y divide-[var(--border-subtle)]">
+                    {notifications.length === 0 ? (
+                      <p className="p-5 text-center text-xs text-[var(--ink-muted)]">
+                        No notifications yet.
+                      </p>
+                    ) : (
+                      notifications.slice(0, 10).map((n) => (
+                        <div
+                          key={n.id}
+                          className={`px-4 py-2.5 text-xs ${n.isRead ? '' : 'bg-[var(--accent-soft)]/50'}`}
+                        >
+                          <p className="font-semibold text-[var(--ink-primary)]">{n.title}</p>
+                          <p className="text-[var(--ink-muted)] mt-0.5">{n.body}</p>
+                          <p className="font-mono text-[10px] text-[var(--ink-muted)] mt-1">
+                            {formatShortDate(n.createdAt)}
+                          </p>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
 
+            {/* Theme Toggle */}
+            <button
+              type="button"
+              onClick={() => setIsDark((d) => !d)}
+              aria-label="Toggle color theme"
+              className="p-2 rounded-lg border border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--accent)]"
+            >
+              {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+
+            {/* Profile Menu */}
+            <div className="relative">
               <button
                 type="button"
-                onClick={() => setIsDark((d) => !d)}
-                aria-label="Toggle theme"
-                className="w-8 h-8 rounded-full border border-[var(--border-subtle)] flex items-center justify-center text-[var(--ink-primary)] hover:border-[var(--accent-gold)]"
+                onClick={() => {
+                  setProfileOpen((v) => !v);
+                  setQuickOpen(false);
+                  setNotifOpen(false);
+                }}
+                className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] hover:border-[var(--accent)]"
               >
-                {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                <span className="hidden sm:inline max-w-[100px] truncate">{session.username}</span>
+                <ChevronDown className="w-3 h-3 text-[var(--ink-muted)]" />
               </button>
+              {profileOpen && (
+                <div className="absolute right-0 mt-1.5 w-52 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xl py-1.5 z-40">
+                  <div className="px-3.5 py-2 border-b border-[var(--border-subtle)]">
+                    <p className="text-xs font-bold text-[var(--ink-primary)]">{session.username}</p>
+                    <p className="text-[11px] text-[var(--ink-muted)]">Owner · Single-User Vault</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => selectModule('settings')}
+                    className="w-full px-3.5 py-2 text-left text-xs text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
+                  >
+                    Settings & Backups
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => selectModule('activity-logs')}
+                    className="w-full px-3.5 py-2 text-left text-xs text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
+                  >
+                    Activity Logs
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleLogout()}
+                    className="w-full px-3.5 py-2 text-left text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                  >
+                    Sign Out
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </header>
 
         {/* Main Workspace Body */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto space-y-5">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto space-y-5">
           {toast && (
-            <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-400">
-              {toast}
+            <div className="rounded-xl border border-emerald-300 dark:border-emerald-700/60 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-2.5 text-xs font-medium text-emerald-800 dark:text-emerald-300 flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2">
+                <Check className="w-4 h-4 shrink-0" /> {toast}
+              </span>
+              <button type="button" onClick={() => setToast(null)}>
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
 
           {errorBanner && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-400">
-              {errorBanner}
+            <div className="rounded-xl border border-rose-300 dark:border-rose-700/60 bg-rose-50 dark:bg-rose-950/40 px-4 py-2.5 text-xs font-medium text-rose-800 dark:text-rose-300 flex items-center justify-between gap-2">
+              <span>{errorBanner}</span>
+              <button type="button" onClick={() => setErrorBanner(null)}>
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
 
           {recoveryBanner && (
-            <div className="rounded-2xl border border-[var(--accent-gold)]/50 bg-[var(--accent-gold-bg)] p-4 space-y-2">
+            <div className="crm-card p-4 border-[var(--accent)]/50 bg-[var(--accent-soft)] space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <p className="font-mono text-xs uppercase tracking-[0.16em] text-[var(--accent-gold)]">
+                <p className="font-mono text-xs uppercase font-bold tracking-[0.12em] text-[var(--accent)]">
                   Vault Activated — Save Your 8 One-Time Recovery Codes
                 </p>
                 <button
                   type="button"
                   onClick={() => setRecoveryBanner(null)}
-                  className="text-xs text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                  className="text-xs text-[var(--ink-secondary)] hover:underline"
                 >
                   Dismiss
                 </button>
@@ -554,7 +904,7 @@ export default function App() {
                 {recoveryBanner.map((code) => (
                   <span
                     key={code}
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] px-2.5 py-1.5 text-center text-[var(--ink-primary)]"
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-center font-semibold text-[var(--ink-primary)]"
                   >
                     {code}
                   </span>
@@ -563,307 +913,218 @@ export default function App() {
             </div>
           )}
 
-          {loading || !dashboard || !draft ? (
-            <div className="py-16 text-center font-mono text-xs text-[var(--ink-muted)]">
-              Loading shared CMS workspace...
+          {/* Active module breadcrumb for subpages */}
+          {activeModule !== 'overview' && activeNavMeta && (
+            <div className="text-[11px] font-mono text-[var(--ink-muted)] flex items-center gap-1.5 no-print">
+              <span>{activeNavMeta.group}</span>
+              <span>/</span>
+              <span className="text-[var(--ink-primary)] font-semibold">{activeNavMeta.label}</span>
             </div>
-          ) : (
-            <>
-              {activeTab === 'overview' && (
-                <div className="space-y-6">
-                  <div>
-                    <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--accent-gold)]">
-                      Live CMS Command Center
-                    </p>
-                    <h2 className="font-serif-editorial text-3xl sm:text-4xl text-[var(--ink-primary)] mt-1">
-                      Welcome back,{' '}
-                      <span className="italic text-[var(--accent-gold)]">
-                        {dashboard.security.username}.
-                      </span>
-                    </h2>
-                  </div>
+          )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                    <StatCard
-                      label="Published Projects"
-                      value={String(publishedProjectsCount)}
-                      sub={`${draftProjectsCount} drafts · ${scheduledProjectsCount} scheduled`}
-                      onClick={() => setActiveTab('projects')}
-                    />
-                    <StatCard
-                      label="Media Library"
-                      value={String(dashboard.media.length)}
-                      sub="Resized WebP & reusable assets"
-                      onClick={() => setActiveTab('media')}
-                    />
-                    <StatCard
-                      label="Client Inquiries"
-                      value={String(dashboard.inquiries.length)}
-                      sub={`${unreadInquiries} new unread`}
-                      onClick={() => setActiveTab('inquiries')}
-                    />
-                    <StatCard
-                      label="Recent Sign-Ins"
-                      value={String(dashboard.signInLogs.length)}
-                      sub="httpOnly cookie + 2FA + lockout"
-                      onClick={() => setActiveTab('security')}
-                    />
-                  </div>
+          {activeModule === 'overview' && (
+            <OverviewModule
+              onNavigate={selectModule}
+              onRefreshTrigger={overviewRefresh}
+            />
+          )}
 
-                  {/* Next Scheduled Publish Card */}
-                  <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--accent-gold)]/35 bg-[var(--accent-gold-bg)] text-[var(--accent-gold)]">
-                        <CalendarClock className="w-4 h-4" />
-                      </span>
-                      <div className="min-w-0">
-                        <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--accent-gold)]">
-                          Next Scheduled Publish
-                        </p>
-                        {dashboard.nextScheduledPublish ? (
-                          <p className="text-sm font-medium text-[var(--ink-primary)] truncate">
-                            {dashboard.nextScheduledPublish.title}{' '}
-                            <span className="font-mono text-xs text-[var(--ink-muted)]">
-                              · {new Date(dashboard.nextScheduledPublish.scheduledPublishAt).toLocaleString()}
-                            </span>
-                          </p>
-                        ) : (
-                          <p className="text-xs text-[var(--ink-muted)]">
-                            No upcoming scheduled projects or chapters — schedule any item in Projects or Chapters.
-                          </p>
-                        )}
-                      </div>
-                    </div>
+          {activeModule === 'leads' && (
+            <LeadsCrmModule onDataChanged={() => setOverviewRefresh((n) => n + 1)} />
+          )}
+
+          {activeModule === 'contacts' && <ContactsModule />}
+          {activeModule === 'clients' && <ClientsModule />}
+          {activeModule === 'deals' && <DealsModule />}
+          {activeModule === 'projects' && <ProjectsModule />}
+          {activeModule === 'services' && <ServicesModule />}
+          {activeModule === 'communications' && <CommunicationsModule />}
+          {activeModule === 'proposals' && <ProposalsDocumentsModule />}
+          {activeModule === 'invoices' && <InvoicesModule />}
+          {activeModule === 'tasks' && <TasksMeetingsModule />}
+          {activeModule === 'ai-assistant' && <AiAssistantModule />}
+          {activeModule === 'automation' && (
+            <AutomationCenterModule onOpenN8n={() => selectModule('n8n')} />
+          )}
+          {activeModule === 'n8n' && <N8nIntegrationsModule />}
+          {activeModule === 'api' && <ApiManagementModule />}
+          {activeModule === 'content' && <ContentManagementModule />}
+          {activeModule === 'knowledge-base' && <KnowledgeBaseModule />}
+          {activeModule === 'activity-logs' && <ActivityLogsModule />}
+
+          {activeModule === 'portfolio-cms' && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h2 className="text-2xl font-bold text-[var(--ink-primary)]">Portfolio CMS</h2>
+                  <p className="text-sm text-[var(--ink-muted)]">
+                    Edit your public portfolio without changing source code. Changes go live only after you click Publish Live.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {draft && (
                     <button
                       type="button"
-                      onClick={() =>
-                        setActiveTab(
-                          dashboard.nextScheduledPublish?.type === 'chapter' ? 'profile' : 'projects'
-                        )
-                      }
-                      className="inline-flex items-center justify-center rounded-full border border-[var(--border-subtle)] px-3.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--ink-primary)] hover:border-[var(--accent-gold)] shrink-0"
+                      onClick={() => setPreviewOpen(true)}
+                      className="crm-btn-secondary text-xs"
                     >
-                      Manage Schedule
+                      <Eye className="w-3.5 h-3.5" /> Preview Draft
                     </button>
-                  </div>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!dirty || saving || !draft}
+                    onClick={() => void handleSaveDraft()}
+                    className="crm-btn-secondary text-xs"
+                  >
+                    <Save className="w-3.5 h-3.5" /> {saving ? 'Saving...' : dirty ? 'Save Draft' : 'Draft Saved'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={publishing || !draft}
+                    onClick={() => void handlePublishLive()}
+                    className="crm-btn-primary text-xs"
+                  >
+                    <Globe className="w-3.5 h-3.5" /> {publishing ? 'Publishing...' : 'Publish Live'}
+                  </button>
+                </div>
+              </div>
 
-                  {/* Quick Actions & Recent Activity */}
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
-                      <h3 className="font-serif-editorial text-2xl text-[var(--ink-primary)]">
-                        Quick <span className="italic text-[var(--accent-gold)]">Controls.</span>
-                      </h3>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab('projects')}
-                          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3 text-left hover:border-[var(--accent-gold)]"
-                        >
-                          <p className="text-xs font-medium text-[var(--ink-primary)]">
-                            Manage Drafts & Schedules
-                          </p>
-                          <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-                            Search, filter, schedule, or restore versions
-                          </p>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab('media')}
-                          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3 text-left hover:border-[var(--accent-gold)]"
-                        >
-                          <p className="text-xs font-medium text-[var(--ink-primary)]">
-                            Open Media Library
-                          </p>
-                          <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-                            Upload, resize, edit alt text, reuse
-                          </p>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPreviewOpen(true)}
-                          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3 text-left hover:border-[var(--accent-gold)]"
-                        >
-                          <p className="text-xs font-medium text-[var(--ink-primary)]">
-                            Preview as Visitor
-                          </p>
-                          <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-                            Inspect drafts before going live
-                          </p>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab('security')}
-                          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3 text-left hover:border-[var(--accent-gold)]"
-                        >
-                          <p className="text-xs font-medium text-[var(--ink-primary)]">
-                            Backup, Sign-Ins & Logs
-                          </p>
-                          <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-                            Export JSON, audit fields, rotate 2FA
-                          </p>
-                        </button>
-                      </div>
-                    </div>
+              <div className="flex flex-wrap gap-1.5 border-b border-[var(--border-subtle)] pb-2">
+                {CMS_SUB_TABS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setCmsSubTab(t.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                      cmsSubTab === t.id
+                        ? 'bg-[var(--accent)] text-white'
+                        : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
 
-                    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <h3 className="font-serif-editorial text-2xl text-[var(--ink-primary)]">
-                          Latest <span className="italic text-[var(--accent-gold)]">Activity.</span>
-                        </h3>
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab('security')}
-                          className="font-mono text-[10px] uppercase text-[var(--accent-gold)] hover:underline"
-                        >
-                          View all
-                        </button>
-                      </div>
-                      <div className="space-y-2">
-                        {dashboard.auditLogs.slice(0, 5).map((log) => (
-                          <div
-                            key={log.id}
-                            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-2 text-xs"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-mono text-[10px] text-[var(--accent-gold)]">
-                                {log.action}
-                              </span>
-                              <span className="font-mono text-[10px] text-[var(--ink-muted)]">
-                                {new Date(log.timestamp).toLocaleTimeString()}
-                              </span>
-                            </div>
-                            <p className="text-[var(--ink-primary)] mt-0.5 truncate">{log.detail}</p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
+              {loading || !draft ? (
+                <div className="crm-card p-10 text-center text-xs text-[var(--ink-muted)]">
+                  Loading portfolio content...
+                </div>
+              ) : (
+                <>
+                  {cmsSubTab === 'profile' && (
+                    <ProfileAndHeroEditor
+                      draft={draft}
+                      onChange={updateDraft}
+                      onPickMedia={openMediaPicker}
+                    />
+                  )}
+                  {cmsSubTab === 'projects' && (
+                    <ProjectsEditor
+                      token={session.token}
+                      draft={draft}
+                      onChange={updateDraft}
+                      onServerContentReplaced={(nextContent, audit) => {
+                        setDraft(nextContent);
+                        setDirty(false);
+                        setDashboard((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                content: nextContent,
+                                auditLogs: audit ? [audit, ...prev.auditLogs] : prev.auditLogs,
+                              }
+                            : prev
+                        );
+                        showToast('Restored project version snapshot.');
+                      }}
+                      onPickMedia={openMediaPicker}
+                      onOpenPreview={() => setPreviewOpen(true)}
+                    />
+                  )}
+                  {cmsSubTab === 'journey' && (
+                    <JourneyAndLearningEditor draft={draft} onChange={updateDraft} />
+                  )}
+                  {cmsSubTab === 'ventures' && (
+                    <VenturesAndNowEditor draft={draft} onChange={updateDraft} />
+                  )}
+                  {cmsSubTab === 'skills' && (
+                    <SkillsNotesSocialEditor draft={draft} onChange={updateDraft} />
+                  )}
+                  {cmsSubTab === 'sections' && (
+                    <SectionsAndSeoEditor draft={draft} onChange={updateDraft} />
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {activeModule === 'media' && (
+            <div className="space-y-4">
+              <div>
+                <h2 className="text-2xl font-bold text-[var(--ink-primary)]">Files & Media Library</h2>
+                <p className="text-sm text-[var(--ink-muted)]">
+                  Upload, resize, edit alt text, and reuse images across your portfolio and CRM.
+                </p>
+              </div>
+              {dashboard ? (
+                <MediaLibraryPanel
+                  token={session.token}
+                  media={dashboard.media}
+                  onMediaChange={handleMediaChange}
+                />
+              ) : (
+                <div className="crm-card p-10 text-center text-xs text-[var(--ink-muted)]">
+                  Loading media library...
                 </div>
               )}
+            </div>
+          )}
 
-              {activeTab === 'inquiries' && (
-                <InquiriesCrmPanel
-                  token={session.token}
-                  inquiries={dashboard.inquiries}
-                  onInquiriesChange={(next, audit) =>
-                    setDashboard((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            inquiries: next,
-                            auditLogs: audit ? [audit, ...prev.auditLogs] : prev.auditLogs,
-                          }
-                        : prev
-                    )
-                  }
-                />
-              )}
-
-              {activeTab === 'profile' && (
-                <ProfileAndHeroEditor
-                  draft={draft}
-                  onChange={updateDraft}
-                  onPickMedia={openMediaPicker}
-                />
-              )}
-
-              {activeTab === 'projects' && (
-                <ProjectsEditor
-                  token={session.token}
-                  draft={draft}
-                  onChange={updateDraft}
-                  onServerContentReplaced={(nextContent, audit) => {
-                    setDraft(nextContent);
-                    setDirty(false);
-                    setDashboard((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            content: nextContent,
-                            auditLogs: audit ? [audit, ...prev.auditLogs] : prev.auditLogs,
-                          }
-                        : prev
-                    );
-                    showToast('Restored project version snapshot.');
-                  }}
-                  onPickMedia={openMediaPicker}
-                  onOpenPreview={() => setPreviewOpen(true)}
-                />
-              )}
-
-              {activeTab === 'media' && (
-                <div className="space-y-4">
-                  <div>
-                    <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--accent-gold)]">
-                      Shared Media Store
-                    </p>
-                    <h2 className="font-serif-editorial text-3xl text-[var(--ink-primary)]">
-                      Media <span className="italic text-[var(--accent-gold)]">Library.</span>
-                    </h2>
-                  </div>
-                  <MediaLibraryPanel
-                    token={session.token}
-                    media={dashboard.media}
-                    onMediaChange={handleMediaChange}
-                  />
-                </div>
-              )}
-
-              {activeTab === 'journey' && (
-                <JourneyAndLearningEditor draft={draft} onChange={updateDraft} />
-              )}
-
-              {activeTab === 'ventures' && (
-                <VenturesAndNowEditor draft={draft} onChange={updateDraft} />
-              )}
-
-              {activeTab === 'skills' && (
-                <SkillsNotesSocialEditor draft={draft} onChange={updateDraft} />
-              )}
-
-              {activeTab === 'sections' && (
-                <SectionsAndSeoEditor draft={draft} onChange={updateDraft} />
-              )}
-
-              {activeTab === 'security' && (
-                <SecurityAndBackupsPanel
-                  token={session.token}
-                  content={draft}
-                  security={dashboard.security}
-                  auditLogs={dashboard.auditLogs}
-                  signInLogs={dashboard.signInLogs}
-                  onContentReplaced={(nextContent, audit) => {
-                    setDraft(nextContent);
-                    setDirty(false);
-                    setDashboard((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            content: nextContent,
-                            auditLogs: audit ? [audit, ...prev.auditLogs] : prev.auditLogs,
-                          }
-                        : prev
-                    );
-                  }}
-                  onSecurityUpdated={(patch, audit) =>
-                    setDashboard((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            security: { ...prev.security, ...patch },
-                            auditLogs: audit ? [audit, ...prev.auditLogs] : prev.auditLogs,
-                          }
-                        : prev
-                    )
-                  }
-                />
-              )}
-            </>
+          {activeModule === 'settings' && (
+            dashboard && draft ? (
+              <SettingsModule
+                token={session.token}
+                content={draft}
+                security={dashboard.security}
+                auditLogs={dashboard.auditLogs}
+                signInLogs={dashboard.signInLogs}
+                onContentReplaced={(nextContent, audit) => {
+                  setDraft(nextContent);
+                  setDirty(false);
+                  setDashboard((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          content: nextContent,
+                          auditLogs: audit ? [audit, ...prev.auditLogs] : prev.auditLogs,
+                        }
+                      : prev
+                  );
+                }}
+                onSecurityUpdated={(patch, audit) =>
+                  setDashboard((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          security: { ...prev.security, ...patch },
+                          auditLogs: audit ? [audit, ...prev.auditLogs] : prev.auditLogs,
+                        }
+                      : prev
+                  )
+                }
+              />
+            ) : (
+              <div className="crm-card p-10 text-center text-xs text-[var(--ink-muted)]">
+                Loading security settings...
+              </div>
+            )
           )}
         </main>
       </div>
 
-      {/* Reusable Media Picker Modal */}
+      {/* Media Picker Modal */}
       {dashboard && (
         <MediaPickerModal
           open={Boolean(mediaPickerCallback)}
@@ -879,7 +1140,7 @@ export default function App() {
         />
       )}
 
-      {/* Preview as Visitor Modal */}
+      {/* Visitor Preview Modal */}
       {draft && (
         <VisitorPreviewModal
           open={previewOpen}
@@ -887,30 +1148,6 @@ export default function App() {
           onClose={() => setPreviewOpen(false)}
         />
       )}
-
-      {/* Keep Settings icon import clean */}
-      <span className="hidden" aria-hidden="true">
-        <Settings className="w-0 h-0" />
-      </span>
     </div>
   );
 }
-
-const StatCard: React.FC<{
-  label: string;
-  value: string;
-  sub: string;
-  onClick: () => void;
-}> = ({ label, value, sub, onClick }) => (
-  <button
-    type="button"
-    onClick={onClick}
-    className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 text-left hover:border-[var(--accent-gold)] transition-colors"
-  >
-    <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--ink-muted)]">
-      {label}
-    </p>
-    <p className="font-serif-editorial text-4xl text-[var(--accent-gold)] mt-1.5">{value}</p>
-    <p className="text-xs text-[var(--ink-muted)] mt-1">{sub}</p>
-  </button>
-);

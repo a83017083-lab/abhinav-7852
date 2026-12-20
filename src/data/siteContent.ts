@@ -390,7 +390,7 @@ export const DEFAULT_SITE_CONTENT: SiteContent = {
     showToolkit: true,
     showZapLinkFrame: true,
     showSystemBlueprints: true,
-    showFieldNotes: true,
+    showFieldNotes: false,
     announcementEnabled: false,
     announcementText: '',
   },

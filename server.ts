@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
-import { createAdminAndCmsRouter } from './src/server/adminRouter';
+import { createAdminAndCmsBundle } from './src/server/adminRouter';
+import { createBackupRouter } from './src/server/backupRouter.ts';
+import { createCrmV1Router } from './src/server/crmRouter.ts';
 import { parseAllowedOrigins } from './src/server/cmsHelpers';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -50,7 +52,7 @@ async function createServer() {
       res.setHeader('Vary', 'Origin');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        'Authorization, Content-Type, X-Admin-App-Key, X-Requested-With'
+        'Authorization, Content-Type, X-Admin-App-Key, X-Requested-With, X-API-Key, X-Idempotency-Key, X-Webhook-Signature, X-Webhook-Timestamp'
       );
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     }
@@ -64,7 +66,10 @@ async function createServer() {
   // Allow up to 10 MB base64 payloads strictly on media upload route; keep 512kb everywhere else
   app.use('/api/admin/media', express.json({ limit: '10mb' }));
   app.use(express.json({ limit: '512kb' }));
-  app.use(createAdminAndCmsRouter());
+  const { router: adminRouter, store, verifySessionToken } = createAdminAndCmsBundle();
+  app.use(adminRouter);
+  app.use('/api/v1/backups', createBackupRouter({ verifySessionToken }));
+  app.use('/api/v1', createCrmV1Router({ store, verifySessionToken }));
 
   const GITHUB_USERNAME = 'a83017083-lab';
   const GITHUB_FALLBACK = {

@@ -22,6 +22,7 @@ import {
 } from './adminAuth';
 import { getNextScheduledItem, normalizePublishState } from './cmsHelpers';
 import { CmsStore, type StoredAdminAuth } from './cmsStore';
+import { bridgePublicInquiryToLead } from './crmService.ts';
 import type { AdminInquiryStatus, SiteContent } from '../data/siteContent';
 
 interface AuthenticatedRequest extends Request {
@@ -113,6 +114,14 @@ function clearSessionCookie(req: Request, res: Response): void {
 }
 
 export function createAdminAndCmsRouter(): Router {
+  return createAdminAndCmsBundle().router;
+}
+
+export function createAdminAndCmsBundle(): {
+  router: Router;
+  store: CmsStore;
+  verifySessionToken: (req: Request) => { username: string; jti: string; exp: number } | null;
+} {
   const router = Router();
   const store = new CmsStore();
 
@@ -287,6 +296,17 @@ export function createAdminAndCmsRouter(): Router {
       aiTrack: typeof body.aiTrack === 'string' ? body.aiTrack : undefined,
       aiImpactScore: typeof body.aiImpactScore === 'number' ? body.aiImpactScore : undefined,
       aiReady: typeof body.aiReady === 'boolean' ? body.aiReady : undefined,
+    });
+
+    void bridgePublicInquiryToLead({
+      inquiryId: saved.id,
+      name,
+      email,
+      subject,
+      message,
+      aiTrack: saved.aiTrack,
+      aiImpactScore: saved.aiImpactScore,
+      aiReady: saved.aiReady,
     });
 
     res.status(201).json({ id: saved.id, createdAt: saved.createdAt });
@@ -1115,5 +1135,16 @@ export function createAdminAndCmsRouter(): Router {
     }
   );
 
-  return router;
+  const verifySessionToken = (req: Request): { username: string; jti: string; exp: number } | null => {
+    const bearerToken = extractBearerToken(req);
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const cookieToken = cookies[SESSION_COOKIE_NAME] || null;
+    const token = bearerToken && !bearerToken.startsWith('ak_') ? bearerToken : cookieToken;
+    if (!token) return null;
+    const payload = verifyToken(token, sessionSecret, 'admin_session');
+    if (!payload || revokedJtis.has(payload.jti)) return null;
+    return { username: payload.sub, jti: payload.jti, exp: payload.exp };
+  };
+
+  return { router, store, verifySessionToken };
 }

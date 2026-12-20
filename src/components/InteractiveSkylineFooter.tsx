@@ -5,17 +5,20 @@ import {
   ArrowUpRight,
   Check,
   Copy,
+  Download,
   Github,
   Instagram,
   Linkedin,
 } from 'lucide-react';
 import { PERSONAL_PROFILE } from '../data/portfolio';
 import type { SiteContent } from '../data/siteContent';
+import { getSafeResumeUrl, resolveQuickJumpRoute } from '../utils/credentialsLogic';
 import { resolveMediaUrl } from '../utils/publicApi';
 import { RevealLine, SlotRollText } from './MotionPrimitives';
 
 interface InteractiveSkylineFooterProps {
   onNavigate: (sectionId: string) => void;
+  onJumpToSection?: (sectionId: string) => void;
   onCopyEmail: () => void;
   copiedEmail: boolean;
   siteContent?: SiteContent;
@@ -45,6 +48,7 @@ const BUILDINGS = [
 
 export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> = ({
   onNavigate,
+  onJumpToSection,
   onCopyEmail,
   copiedEmail,
   siteContent,
@@ -55,6 +59,11 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
 
   const brandMark = siteContent?.profile.brandMark || 'Abhinav Studio';
   const email = siteContent?.profile.email || PERSONAL_PROFILE.email;
+  const resumeHref = getSafeResumeUrl(
+    siteContent?.profile.resumeUrl,
+    PERSONAL_PROFILE.resumeUrl
+  );
+  const resolvedResumeHref = resumeHref ? resolveMediaUrl(resumeHref) : null;
   const portraitUrl = resolveMediaUrl(siteContent?.profile.portraitUrl || PERSONAL_PROFILE.portraitUrl);
   const socialLinks = siteContent?.profile.socialLinks || PERSONAL_PROFILE.socialLinks;
   const availabilityText =
@@ -69,21 +78,11 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
 
   const handleQuickJump = (e: React.FormEvent) => {
     e.preventDefault();
-    const q = jumpQuery.trim().toLowerCase();
-    if (!q) return;
-
-    if (q.includes('about') || q.includes('intro') || q.includes('story') || q.includes('tool')) {
-      onNavigate('about');
-    } else if (q.includes('work') || q.includes('project') || q.includes('zap') || q.includes('agent')) {
-      onNavigate('work');
-    } else if (q.includes('note') || q.includes('blog') || q.includes('post') || q.includes('write')) {
-      onNavigate('notes');
-    } else if (q.includes('now') || q.includes('venture') || q.includes('startup') || q.includes('vectora')) {
-      onNavigate('now');
-    } else if (q.includes('contact') || q.includes('talk') || q.includes('mail') || q.includes('hire')) {
-      onNavigate('contact');
+    const target = resolveQuickJumpRoute(jumpQuery);
+    if (target.sectionId && onJumpToSection) {
+      onJumpToSection(target.sectionId);
     } else {
-      onNavigate('home');
+      onNavigate(target.page);
     }
     setJumpQuery('');
   };
@@ -132,7 +131,7 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
                 value={jumpQuery}
                 onChange={(e) => setJumpQuery(e.target.value)}
                 aria-label="Jump to a section"
-                placeholder='Where to? Try "work" or "notes"'
+                placeholder='Where to? Try "skills" or "work"'
                 className="w-full bg-transparent text-xs text-[var(--ink)] placeholder:text-[var(--muted)] focus:outline-none"
               />
               <button
@@ -154,7 +153,6 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
                 { id: 'about', href: '/about', label: 'About' },
                 { id: 'work', href: '/work', label: 'Work' },
                 { id: 'now', href: '/now', label: 'Now' },
-                { id: 'notes', href: '/notes', label: 'Notes' },
                 { id: 'contact', href: '/contact', label: 'Contact' },
               ].map((item) => (
                 <a
@@ -173,10 +171,10 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
                 href="https://zaplink-lemon.vercel.app/"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-underline-glide inline-flex items-center gap-1 transition-colors hover:text-[var(--accent)]"
+                className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors hover:text-[var(--accent)]"
               >
-                <span>ZapLink</span>
-                <ArrowUpRight className="h-3 w-3" />
+                <span className="font-underline-glide">ZapLink</span>
+                <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden="true" />
               </a>
             </nav>
           </div>
@@ -241,8 +239,11 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
           </div>
         </div>
 
-        {/* Integrated Compact Sign-Off Bar (Single Merged Footer — No Second Stacked Band) */}
-        <div className="mt-10 flex flex-col gap-4 border-t border-[var(--border)] pt-6 sm:flex-row sm:items-end sm:justify-between">
+        {/* Integrated Compact Sign-Off Bar with Download Resume Button */}
+        <div
+          id="resume-download"
+          className="mt-10 flex flex-col gap-5 border-t border-[var(--border)] pt-6 sm:flex-row sm:items-end sm:justify-between"
+        >
           <div>
             <h2 className="text-4xl font-semibold tracking-tight text-[var(--ink)] sm:text-5xl">
               <RevealLine delay={0.05}>
@@ -257,14 +258,27 @@ export const InteractiveSkylineFooter: React.FC<InteractiveSkylineFooterProps> =
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className="group inline-flex items-center gap-2 self-start font-mono text-[11px] tracking-[0.16em] text-[var(--muted)] uppercase transition-colors hover:text-[var(--ink)] sm:self-end"
-          >
-            <SlotRollText hoverClassName="text-[var(--accent)]">Back to top</SlotRollText>
-            <ArrowUp className="h-3.5 w-3.5 transition-transform duration-200 group-hover:-translate-y-0.5" />
-          </button>
+          <div className="flex flex-wrap items-center gap-4 self-start sm:self-end">
+            {resolvedResumeHref && (
+              <a
+                href={resolvedResumeHref}
+                download="Abhinav-Kumar-Resume.pdf"
+                className="group btn-pill-solid inline-flex h-10 items-center gap-2 px-5 text-xs font-medium whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <SlotRollText>Download Resume</SlotRollText>
+              </a>
+            )}
+
+            <button
+              type="button"
+              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+              className="group inline-flex h-10 items-center gap-2 font-mono text-[11px] tracking-[0.16em] text-[var(--muted)] uppercase transition-colors hover:text-[var(--ink)]"
+            >
+              <SlotRollText hoverClassName="text-[var(--accent)]">Back to top</SlotRollText>
+              <ArrowUp className="h-3.5 w-3.5 transition-transform duration-200 group-hover:-translate-y-0.5" />
+            </button>
+          </div>
         </div>
       </div>
 
