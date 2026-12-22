@@ -263,6 +263,9 @@ export function createAdminAndCmsBundle(): {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     const email = typeof body.email === 'string' ? body.email.trim() : '';
+    const phone = typeof body.phone === 'string' ? body.phone.trim() : '';
+    const company = typeof body.company === 'string' ? body.company.trim() : '';
+    const budget = typeof body.budget === 'string' ? body.budget.trim() : '';
     const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
     const message = typeof body.message === 'string' ? body.message.trim() : '';
 
@@ -274,8 +277,23 @@ export function createAdminAndCmsBundle(): {
       res.status(400).json({ error: 'Please provide a valid email address.' });
       return;
     }
+    if (phone) {
+      const digitCount = phone.replace(/\D/g, '').length;
+      if (!/^[+\d()\s.-]{7,24}$/.test(phone) || digitCount < 7 || digitCount > 15) {
+        res.status(400).json({ error: 'Please provide a valid phone number (7–15 digits).' });
+        return;
+      }
+    }
+    if (company.length > 120) {
+      res.status(400).json({ error: 'Company name must be under 120 characters.' });
+      return;
+    }
+    if (budget.length > 80) {
+      res.status(400).json({ error: 'Budget must be under 80 characters.' });
+      return;
+    }
     if (subject.length < 2 || subject.length > 140) {
-      res.status(400).json({ error: 'Please describe what you need (2–140 characters).' });
+      res.status(400).json({ error: 'Please describe your service requirement (2–140 characters).' });
       return;
     }
     if (message.length < 10 || message.length > 2000) {
@@ -287,6 +305,9 @@ export function createAdminAndCmsBundle(): {
     const saved = store.addInquiry({
       name,
       email,
+      phone,
+      company,
+      budget,
       subject,
       message,
       aiTrack: typeof body.aiTrack === 'string' ? body.aiTrack : undefined,
@@ -298,6 +319,9 @@ export function createAdminAndCmsBundle(): {
       inquiryId: saved.id,
       name,
       email,
+      phone,
+      company,
+      budget,
       subject,
       message,
       aiTrack: saved.aiTrack,

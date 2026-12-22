@@ -19,7 +19,6 @@ import {
   MessageSquare,
   Mic,
   Play,
-  Send,
   Sparkles,
   Workflow,
   X,
@@ -40,7 +39,6 @@ import {
   resolvePublicApiUrl,
 } from './utils/publicApi';
 import {
-  buildMailtoHref,
   filterProjects,
   validateContactForm,
   type ContactFormValues,
@@ -190,7 +188,10 @@ export default function App() {
   const [formValues, setFormValues] = useState<ContactFormValues>({
     name: '',
     email: '',
+    phone: '',
+    company: '',
     subject: '',
+    budget: '',
     message: '',
   });
   const [formErrors, setFormErrors] = useState<Partial<Record<keyof ContactFormValues, string>>>({});
@@ -382,7 +383,8 @@ export default function App() {
     (estimate: ClientEstimateBreakdown) => {
       setFormValues((prev) => ({
         ...prev,
-        subject: `${estimate.track.title} (${estimate.formattedTotal})`,
+        subject: estimate.track.title,
+        budget: estimate.formattedTotal,
         message: estimate.briefSummary,
       }));
       setFormErrors({});
@@ -444,14 +446,17 @@ export default function App() {
     // Blueprint-synchronized volumetric bounds
     const cleanName = formValues.name.trim().slice(0, 100);
     const cleanEmail = formValues.email.trim().slice(0, 160);
+    const cleanPhone = formValues.phone.trim().slice(0, 32);
+    const cleanCompany = formValues.company.trim().slice(0, 120);
     const cleanNeed = formValues.subject.trim().slice(0, 140);
+    const cleanBudget = formValues.budget.trim().slice(0, 80);
     const cleanMessage = formValues.message.trim().slice(0, 2000);
 
     setFormErrors({});
     setFormValidated(true);
     setIsSavingCloud(true);
 
-    // Deliver validated inquiry to the shared backend inbox
+    // Deliver validated inquiry to the shared backend inbox & CRM leads pipeline
     try {
       const inquiryRes = await fetch(resolvePublicApiUrl('/api/inquiries'), {
         method: 'POST',
@@ -459,7 +464,10 @@ export default function App() {
         body: JSON.stringify({
           name: cleanName,
           email: cleanEmail,
+          phone: cleanPhone,
+          company: cleanCompany,
           subject: cleanNeed,
+          budget: cleanBudget,
           message: cleanMessage,
           ...(evaluationResult
             ? {
@@ -474,10 +482,18 @@ export default function App() {
         const saved = (await inquiryRes.json()) as { id?: string };
         if (saved.id) {
           setCloudSavedId(saved.id);
+        } else {
+          setFormValidated(false);
+          setCloudSaveError('Could not save inquiry right now. Please try again in a moment.');
         }
+      } else {
+        setFormValidated(false);
+        const errBody = (await inquiryRes.json().catch(() => ({}))) as { error?: string };
+        setCloudSaveError(errBody.error || 'Could not save inquiry right now. Please try again in a moment.');
       }
     } catch {
-      // Non-fatal fallback; email app link remains available
+      setFormValidated(false);
+      setCloudSaveError('Network error while sending your inquiry. Please try again in a moment.');
     } finally {
       setIsSavingCloud(false);
     }
@@ -517,12 +533,6 @@ export default function App() {
       setIsEvaluating(false);
     }
   };
-
-  const mailtoHref = buildMailtoHref(
-    siteContent.profile.email,
-    formValues.subject || 'Portfolio Inquiry',
-    `Name: ${formValues.name}\nEmail: ${formValues.email}\nNeed: ${formValues.subject}\n\n${formValues.message}`
-  );
 
   const heroSectionRef = useRef<HTMLElement | null>(null);
   const portraitSrc = resolveMediaUrl(siteContent.profile.portraitUrl);
@@ -1665,20 +1675,16 @@ export default function App() {
 
                           <ul className="mt-8 divide-y divide-[var(--border)] border-y border-[var(--border)]">
                             <li>
-                              <a
-                                href={`mailto:${siteContent.profile.email}`}
-                                className="group flex items-center justify-between gap-4 py-3.5 text-sm transition-colors hover:text-[var(--accent)]"
-                              >
+                              <div className="flex items-center justify-between gap-4 py-3.5 text-sm">
                                 <span className="flex items-center gap-4 min-w-0">
                                   <span className="w-20 shrink-0 font-mono text-[10px] tracking-[0.14em] text-[var(--muted)] uppercase">
                                     Email
                                   </span>
-                                  <span className="truncate text-[var(--ink)] group-hover:text-[var(--accent)]">
+                                  <span className="truncate text-[var(--ink)]">
                                     {siteContent.profile.email}
                                   </span>
                                 </span>
-                                <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[var(--muted)] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--accent)]" />
-                              </a>
+                              </div>
                             </li>
                             {siteContent.profile.socialLinks.map((social) => (
                               <li key={social.id}>
@@ -1703,49 +1709,27 @@ export default function App() {
                           </ul>
                         </div>
 
-                        {/* Right Interactive Form Card — Simplified: Free-Text "What do you need?" + Name + Email + Message */}
+                        {/* Right Interactive Form Card — 7 CRM-Synced Fields */}
                         <div className="rounded-[22px] border border-[var(--border)] bg-[var(--bg-elevated)] p-6 sm:p-7 lg:col-span-7">
                           <form onSubmit={handleFormSubmit} noValidate>
-                            <div>
-                              <label
-                                htmlFor="contact-need"
-                                className="block font-mono text-[10px] tracking-[0.16em] text-[var(--muted)] uppercase"
-                              >
-                                What do you need?
-                              </label>
-                              <input
-                                id="contact-need"
-                                name="need"
-                                type="text"
-                                maxLength={140}
-                                value={formValues.subject}
-                                onChange={(e) => handleFieldChange('subject', e.target.value)}
-                                placeholder="e.g. WhatsApp AI agent, business workflow automation, custom web app..."
-                                className={`mt-2 w-full rounded-xl border bg-[var(--bg)] px-3.5 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)]/60 focus:border-[var(--accent)] focus:outline-none ${
-                                  formErrors.subject ? 'border-red-500/70' : 'border-[var(--border-strong)]'
-                                }`}
-                              />
-                              {formErrors.subject && (
-                                <p className="mt-1 text-xs text-red-400">{formErrors.subject}</p>
-                              )}
-                            </div>
-
-                            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            {/* Row 1: Client Name & Email */}
+                            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                               <div>
                                 <label
                                   htmlFor="contact-name"
                                   className="block font-mono text-[10px] tracking-[0.14em] text-[var(--muted)] uppercase"
                                 >
-                                  Name
+                                  Client Name *
                                 </label>
                                 <input
                                   id="contact-name"
                                   name="name"
                                   type="text"
                                   autoComplete="name"
+                                  maxLength={100}
                                   value={formValues.name}
                                   onChange={(e) => handleFieldChange('name', e.target.value)}
-                                  placeholder="Your name"
+                                  placeholder="Full name"
                                   className={`mt-1.5 w-full rounded-xl border bg-[var(--bg)] px-3.5 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)]/60 focus:border-[var(--accent)] focus:outline-none ${
                                     formErrors.name ? 'border-red-500/70' : 'border-[var(--border-strong)]'
                                   }`}
@@ -1760,16 +1744,17 @@ export default function App() {
                                   htmlFor="contact-email"
                                   className="block font-mono text-[10px] tracking-[0.14em] text-[var(--muted)] uppercase"
                                 >
-                                  Email
+                                  Email *
                                 </label>
                                 <input
                                   id="contact-email"
                                   name="email"
                                   type="email"
                                   autoComplete="email"
+                                  maxLength={160}
                                   value={formValues.email}
                                   onChange={(e) => handleFieldChange('email', e.target.value)}
-                                  placeholder="you@example.com"
+                                  placeholder="you@company.com"
                                   className={`mt-1.5 w-full rounded-xl border bg-[var(--bg)] px-3.5 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)]/60 focus:border-[var(--accent)] focus:outline-none ${
                                     formErrors.email ? 'border-red-500/70' : 'border-[var(--border-strong)]'
                                   }`}
@@ -1780,12 +1765,135 @@ export default function App() {
                               </div>
                             </div>
 
+                            {/* Row 2: Phone & Company */}
+                            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                              <div>
+                                <label
+                                  htmlFor="contact-phone"
+                                  className="block font-mono text-[10px] tracking-[0.14em] text-[var(--muted)] uppercase"
+                                >
+                                  Phone
+                                </label>
+                                <input
+                                  id="contact-phone"
+                                  name="phone"
+                                  type="tel"
+                                  autoComplete="tel"
+                                  maxLength={24}
+                                  value={formValues.phone}
+                                  onChange={(e) => handleFieldChange('phone', e.target.value)}
+                                  placeholder="+91 98765 43210"
+                                  className={`mt-1.5 w-full rounded-xl border bg-[var(--bg)] px-3.5 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)]/60 focus:border-[var(--accent)] focus:outline-none ${
+                                    formErrors.phone ? 'border-red-500/70' : 'border-[var(--border-strong)]'
+                                  }`}
+                                />
+                                {formErrors.phone && (
+                                  <p className="mt-1 text-xs text-red-400">{formErrors.phone}</p>
+                                )}
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor="contact-company"
+                                  className="block font-mono text-[10px] tracking-[0.14em] text-[var(--muted)] uppercase"
+                                >
+                                  Company
+                                </label>
+                                <input
+                                  id="contact-company"
+                                  name="company"
+                                  type="text"
+                                  autoComplete="organization"
+                                  maxLength={120}
+                                  value={formValues.company}
+                                  onChange={(e) => handleFieldChange('company', e.target.value)}
+                                  placeholder="Company or startup name"
+                                  className={`mt-1.5 w-full rounded-xl border bg-[var(--bg)] px-3.5 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)]/60 focus:border-[var(--accent)] focus:outline-none ${
+                                    formErrors.company ? 'border-red-500/70' : 'border-[var(--border-strong)]'
+                                  }`}
+                                />
+                                {formErrors.company && (
+                                  <p className="mt-1 text-xs text-red-400">{formErrors.company}</p>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Row 3: Service Requirement & Budget */}
+                            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                              <div>
+                                <label
+                                  htmlFor="contact-need"
+                                  className="block font-mono text-[10px] tracking-[0.14em] text-[var(--muted)] uppercase"
+                                >
+                                  Service Requirement *
+                                </label>
+                                <input
+                                  id="contact-need"
+                                  name="need"
+                                  type="text"
+                                  list="contact-service-options"
+                                  maxLength={140}
+                                  value={formValues.subject}
+                                  onChange={(e) => handleFieldChange('subject', e.target.value)}
+                                  placeholder="e.g. AI Agent, n8n Workflow"
+                                  className={`mt-1.5 w-full rounded-xl border bg-[var(--bg)] px-3.5 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)]/60 focus:border-[var(--accent)] focus:outline-none ${
+                                    formErrors.subject ? 'border-red-500/70' : 'border-[var(--border-strong)]'
+                                  }`}
+                                />
+                                <datalist id="contact-service-options">
+                                  <option value="WhatsApp AI Agent" />
+                                  <option value="Voice AI Agent" />
+                                  <option value="n8n Workflow Automation" />
+                                  <option value="AI Customer Support Bot" />
+                                  <option value="Custom Web App / SaaS MVP" />
+                                  <option value="CRM & API Integration" />
+                                </datalist>
+                                {formErrors.subject && (
+                                  <p className="mt-1 text-xs text-red-400">{formErrors.subject}</p>
+                                )}
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor="contact-budget"
+                                  className="block font-mono text-[10px] tracking-[0.14em] text-[var(--muted)] uppercase"
+                                >
+                                  Budget
+                                </label>
+                                <input
+                                  id="contact-budget"
+                                  name="budget"
+                                  type="text"
+                                  list="contact-budget-options"
+                                  maxLength={80}
+                                  value={formValues.budget}
+                                  onChange={(e) => handleFieldChange('budget', e.target.value)}
+                                  placeholder="Select or enter budget"
+                                  className={`mt-1.5 w-full rounded-xl border bg-[var(--bg)] px-3.5 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)]/60 focus:border-[var(--accent)] focus:outline-none ${
+                                    formErrors.budget ? 'border-red-500/70' : 'border-[var(--border-strong)]'
+                                  }`}
+                                />
+                                <datalist id="contact-budget-options">
+                                  <option value="Under ₹15,000" />
+                                  <option value="₹15,000 – ₹35,000" />
+                                  <option value="₹35,000 – ₹75,000" />
+                                  <option value="₹75,000 – ₹1,50,000" />
+                                  <option value="₹1,50,000+" />
+                                  <option value="Not sure yet" />
+                                </datalist>
+                                {formErrors.budget && (
+                                  <p className="mt-1 text-xs text-red-400">{formErrors.budget}</p>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Row 4: Message */}
                             <div className="mt-4">
                               <label
                                 htmlFor="contact-message"
                                 className="block font-mono text-[10px] tracking-[0.14em] text-[var(--muted)] uppercase"
                               >
-                                Message
+                                Message *
                               </label>
                               <textarea
                                 id="contact-message"
@@ -1923,7 +2031,7 @@ export default function App() {
                                 </motion.p>
                               )}
 
-                              {formValidated && (
+                              {formValidated && cloudSavedId && (
                                 <motion.div
                                   role="status"
                                   initial={{ opacity: 0, y: 10 }}
@@ -1933,24 +2041,21 @@ export default function App() {
                                 >
                                   <p className="flex items-center gap-2 text-xs text-[var(--ink)]">
                                     <Check className="h-4 w-4 text-[var(--accent)]" />
-                                    <span>
-                                      {cloudSavedId
-                                        ? 'Inquiry received — Abhinav will follow up directly.'
-                                        : `Message ready — open your email app to send it directly to ${siteContent.profile.email}.`}
-                                    </span>
+                                    <span>Inquiry received — Abhinav will follow up directly.</span>
                                   </p>
                                   <div className="mt-3 flex flex-wrap items-center gap-3">
-                                    <a
-                                      href={mailtoHref}
-                                      className="btn-pill-solid inline-flex h-9 items-center gap-2 px-4 text-xs font-medium"
-                                    >
-                                      <Send className="h-3.5 w-3.5" />
-                                      <span>Open Email App</span>
-                                    </a>
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        setFormValues({ name: '', email: '', subject: '', message: '' });
+                                        setFormValues({
+                                          name: '',
+                                          email: '',
+                                          phone: '',
+                                          company: '',
+                                          subject: '',
+                                          budget: '',
+                                          message: '',
+                                        });
                                         setFormValidated(false);
                                         setCloudSavedId(null);
                                         setCloudSaveError(null);

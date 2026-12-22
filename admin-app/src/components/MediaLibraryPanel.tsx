@@ -172,7 +172,7 @@ export const MediaLibraryPanel: React.FC<MediaLibraryPanelProps> = ({
       >
         <div className="flex flex-col md:flex-row md:items-end gap-3">
           <div className="flex-1 min-w-0">
-            <label className="block font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--ink-muted)] mb-1">
+            <label className="crm-label font-mono text-[10px] tracking-[0.14em]">
               Alt Text (for accessibility & SEO)
             </label>
             <input
@@ -180,18 +180,18 @@ export const MediaLibraryPanel: React.FC<MediaLibraryPanelProps> = ({
               value={altInput}
               onChange={(e) => setAltInput(e.target.value)}
               placeholder="e.g. ZapLink analytics dashboard screenshot"
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-2 text-sm text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
+              className="crm-input rounded-xl bg-[var(--bg-page)] focus:border-[var(--accent-gold)]"
             />
           </div>
 
           <div className="w-full md:w-52">
-            <label className="block font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--ink-muted)] mb-1">
+            <label className="crm-label font-mono text-[10px] tracking-[0.14em]">
               Server Resize Preset
             </label>
             <select
               value={maxWidth === null ? 'orig' : String(maxWidth)}
               onChange={(e) => setMaxWidth(e.target.value === 'orig' ? null : Number(e.target.value))}
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-2 text-sm text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
+              className="crm-input rounded-xl bg-[var(--bg-page)] focus:border-[var(--accent-gold)]"
             >
               {RESIZE_PRESETS.map((preset) => (
                 <option key={preset.label} value={preset.value === null ? 'orig' : String(preset.value)}>
@@ -216,7 +216,7 @@ export const MediaLibraryPanel: React.FC<MediaLibraryPanelProps> = ({
               type="button"
               disabled={uploading}
               onClick={() => fileInputRef.current?.click()}
-              className="w-full md:w-auto inline-flex items-center justify-center gap-2 rounded-full bg-[var(--accent-gold)] text-[#141418] px-5 py-2.5 text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+              className="w-full md:w-auto h-[2.375rem] inline-flex items-center justify-center gap-2 rounded-full bg-[var(--accent-gold)] text-[#141418] px-5 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer whitespace-nowrap"
             >
               <Upload className="w-3.5 h-3.5" />
               {uploading ? 'Resizing & Uploading...' : 'Upload Image'}

@@ -61,8 +61,8 @@ export const CommunicationsModule: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <form onSubmit={(e) => void submit(e, false)} className="lg:col-span-5 crm-card p-5 space-y-3 h-fit">
           <h3 className="text-sm font-bold text-[var(--ink-primary)]">Compose Draft / Log Interaction</h3>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-end">
+            <div className="min-w-0">
               <label className="crm-label">Channel</label>
               <select className="crm-input" value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value as typeof form.channel })}>
                 <option value="email">Email (Draft)</option>
@@ -71,7 +71,7 @@ export const CommunicationsModule: React.FC = () => {
                 <option value="note">Internal Note</option>
               </select>
             </div>
-            <div>
+            <div className="min-w-0">
               <label className="crm-label">Recipient Name</label>
               <input className="crm-input" value={form.recipientName} onChange={(e) => setForm({ ...form, recipientName: e.target.value })} />
             </div>
@@ -121,13 +121,25 @@ export const CommunicationsModule: React.FC = () => {
               className="crm-card p-4 space-y-2.5"
             >
               <h4 className="text-xs font-bold uppercase text-[var(--ink-muted)]">Save Reusable Template</h4>
-              <div className="grid grid-cols-2 gap-2">
-                <input required className="crm-input text-xs" placeholder="Template name" value={tplForm.name} onChange={(e) => setTplForm({ ...tplForm, name: e.target.value })} />
-                <select className="crm-input text-xs" value={tplForm.channel} onChange={(e) => setTplForm({ ...tplForm, channel: e.target.value as 'email' | 'whatsapp' })}><option value="email">Email</option><option value="whatsapp">WhatsApp</option></select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                <div className="min-w-0">
+                  <label className="crm-label">Template Name *</label>
+                  <input required className="crm-input crm-input-sm" placeholder="Template name" value={tplForm.name} onChange={(e) => setTplForm({ ...tplForm, name: e.target.value })} />
+                </div>
+                <div className="min-w-0">
+                  <label className="crm-label">Channel</label>
+                  <select className="crm-input crm-input-sm" value={tplForm.channel} onChange={(e) => setTplForm({ ...tplForm, channel: e.target.value as 'email' | 'whatsapp' })}><option value="email">Email</option><option value="whatsapp">WhatsApp</option></select>
+                </div>
               </div>
-              <input className="crm-input text-xs" placeholder="Subject" value={tplForm.subject} onChange={(e) => setTplForm({ ...tplForm, subject: e.target.value })} />
-              <textarea required rows={3} className="crm-input text-xs" placeholder="Body..." value={tplForm.body} onChange={(e) => setTplForm({ ...tplForm, body: e.target.value })} />
-              <button type="submit" className="crm-btn-primary text-xs">Save Template</button>
+              <div className="min-w-0">
+                <label className="crm-label">Subject</label>
+                <input className="crm-input crm-input-sm" placeholder="Subject" value={tplForm.subject} onChange={(e) => setTplForm({ ...tplForm, subject: e.target.value })} />
+              </div>
+              <div className="min-w-0">
+                <label className="crm-label">Message Body *</label>
+                <textarea required rows={3} className="crm-input crm-input-sm" placeholder="Body..." value={tplForm.body} onChange={(e) => setTplForm({ ...tplForm, body: e.target.value })} />
+              </div>
+              <button type="submit" className="crm-btn-primary crm-btn-sm">Save Template</button>
             </form>
           )}
 
@@ -264,11 +276,23 @@ export const ProposalsDocumentsModule: React.FC = () => {
             className="lg:col-span-4 crm-card p-4 space-y-3 h-fit"
           >
             <h3 className="text-sm font-bold">Add Document Reference</h3>
-            <input required className="crm-input text-xs" placeholder="Title *" value={docForm.title} onChange={(e) => setDocForm({ ...docForm, title: e.target.value })} />
-            <input className="crm-input text-xs" placeholder="Folder (Contracts, Briefs...)" value={docForm.folder} onChange={(e) => setDocForm({ ...docForm, folder: e.target.value })} />
-            <input className="crm-input text-xs" placeholder="External or /api/media URL" value={docForm.fileUrl} onChange={(e) => setDocForm({ ...docForm, fileUrl: e.target.value })} />
-            <textarea rows={2} className="crm-input text-xs" placeholder="Notes" value={docForm.notes} onChange={(e) => setDocForm({ ...docForm, notes: e.target.value })} />
-            <button type="submit" className="crm-btn-primary text-xs w-full">Save Document</button>
+            <div className="min-w-0">
+              <label className="crm-label">Title *</label>
+              <input required className="crm-input crm-input-sm" placeholder="e.g. Master Services Agreement" value={docForm.title} onChange={(e) => setDocForm({ ...docForm, title: e.target.value })} />
+            </div>
+            <div className="min-w-0">
+              <label className="crm-label">Folder</label>
+              <input className="crm-input crm-input-sm" placeholder="Contracts, Briefs..." value={docForm.folder} onChange={(e) => setDocForm({ ...docForm, folder: e.target.value })} />
+            </div>
+            <div className="min-w-0">
+              <label className="crm-label">Document URL</label>
+              <input className="crm-input crm-input-sm" placeholder="External or /api/media URL" value={docForm.fileUrl} onChange={(e) => setDocForm({ ...docForm, fileUrl: e.target.value })} />
+            </div>
+            <div className="min-w-0">
+              <label className="crm-label">Notes</label>
+              <textarea rows={2} className="crm-input crm-input-sm" placeholder="Notes" value={docForm.notes} onChange={(e) => setDocForm({ ...docForm, notes: e.target.value })} />
+            </div>
+            <button type="submit" className="crm-btn-primary crm-btn-sm w-full">Save Document</button>
           </form>
           <div className="lg:col-span-8 crm-card p-4 space-y-2.5">
             {docs.length === 0 ? <p className="text-xs text-[var(--ink-muted)] py-8 text-center">No documents logged yet.</p> : docs.map((d) => (
@@ -310,17 +334,17 @@ export const ProposalsDocumentsModule: React.FC = () => {
             }}
             className="crm-card max-w-lg w-full p-6 space-y-3"
           >
-            <div className="flex justify-between"><h3 className="text-lg font-bold">New Proposal</h3><button type="button" onClick={() => setShowModal(false)}><X className="w-5 h-5" /></button></div>
-            <div><label className="crm-label">Proposal Title *</label><input required className="crm-input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></div>
-            <div className="grid grid-cols-3 gap-2">
-              <div><label className="crm-label">Amount</label><input type="number" className="crm-input" value={form.totalAmount} onChange={(e) => setForm({ ...form, totalAmount: Number(e.target.value) })} /></div>
-              <div><label className="crm-label">Currency</label><select className="crm-input" value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value as 'INR' | 'USD' })}><option value="INR">INR</option><option value="USD">USD</option></select></div>
-              <div><label className="crm-label">Timeline</label><input className="crm-input" value={form.timeline} onChange={(e) => setForm({ ...form, timeline: e.target.value })} /></div>
+            <div className="flex justify-between items-center"><h3 className="text-lg font-bold">New Proposal</h3><button type="button" onClick={() => setShowModal(false)}><X className="w-5 h-5 text-[var(--ink-muted)]" /></button></div>
+            <div className="min-w-0"><label className="crm-label">Proposal Title *</label><input required className="crm-input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <div className="min-w-0"><label className="crm-label">Amount</label><input type="number" className="crm-input" value={form.totalAmount} onChange={(e) => setForm({ ...form, totalAmount: Number(e.target.value) })} /></div>
+              <div className="min-w-0"><label className="crm-label">Currency</label><select className="crm-input" value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value as 'INR' | 'USD' })}><option value="INR">INR</option><option value="USD">USD</option></select></div>
+              <div className="min-w-0"><label className="crm-label">Timeline</label><input className="crm-input" value={form.timeline} onChange={(e) => setForm({ ...form, timeline: e.target.value })} /></div>
             </div>
-            <div><label className="crm-label">Scope</label><textarea rows={3} className="crm-input" value={form.scope} onChange={(e) => setForm({ ...form, scope: e.target.value })} /></div>
-            <div><label className="crm-label">Deliverables (one per line)</label><textarea rows={3} className="crm-input" value={form.deliverables} onChange={(e) => setForm({ ...form, deliverables: e.target.value })} /></div>
-            <div><label className="crm-label">Terms</label><input className="crm-input" value={form.terms} onChange={(e) => setForm({ ...form, terms: e.target.value })} /></div>
-            <div className="flex justify-end gap-2"><button type="button" onClick={() => setShowModal(false)} className="crm-btn-secondary">Cancel</button><button type="submit" className="crm-btn-primary">Create Draft</button></div>
+            <div className="min-w-0"><label className="crm-label">Scope</label><textarea rows={3} className="crm-input" value={form.scope} onChange={(e) => setForm({ ...form, scope: e.target.value })} /></div>
+            <div className="min-w-0"><label className="crm-label">Deliverables (one per line)</label><textarea rows={3} className="crm-input" value={form.deliverables} onChange={(e) => setForm({ ...form, deliverables: e.target.value })} /></div>
+            <div className="min-w-0"><label className="crm-label">Terms</label><input className="crm-input" value={form.terms} onChange={(e) => setForm({ ...form, terms: e.target.value })} /></div>
+            <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={() => setShowModal(false)} className="crm-btn-secondary">Cancel</button><button type="submit" className="crm-btn-primary">Create Draft</button></div>
           </form>
         </div>
       )}
@@ -453,22 +477,36 @@ export const InvoicesModule: React.FC = () => {
       {showModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4 no-print">
           <form onSubmit={submit} className="crm-card max-w-xl w-full p-6 space-y-4">
-            <div className="flex justify-between"><h3 className="text-lg font-bold">New Invoice</h3><button type="button" onClick={() => setShowModal(false)}><X className="w-5 h-5" /></button></div>
-            <div className="grid grid-cols-3 gap-3">
-              <div><label className="crm-label">Currency</label><select className="crm-input" value={currency} onChange={(e) => setCurrency(e.target.value as 'INR' | 'USD')}><option value="INR">INR</option><option value="USD">USD</option></select></div>
-              <div><label className="crm-label">Tax %</label><input type="number" min={0} max={100} className="crm-input" value={taxRate} onChange={(e) => setTaxRate(Number(e.target.value))} /></div>
-              <div><label className="crm-label">Due Date</label><input type="date" className="crm-input" value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></div>
+            <div className="flex justify-between items-center"><h3 className="text-lg font-bold">New Invoice</h3><button type="button" onClick={() => setShowModal(false)}><X className="w-5 h-5 text-[var(--ink-muted)]" /></button></div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <div className="min-w-0"><label className="crm-label">Currency</label><select className="crm-input" value={currency} onChange={(e) => setCurrency(e.target.value as 'INR' | 'USD')}><option value="INR">INR</option><option value="USD">USD</option></select></div>
+              <div className="min-w-0"><label className="crm-label">Tax %</label><input type="number" min={0} max={100} className="crm-input" value={taxRate} onChange={(e) => setTaxRate(Number(e.target.value))} /></div>
+              <div className="min-w-0"><label className="crm-label">Due Date</label><input type="date" className="crm-input" value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></div>
             </div>
             <div className="space-y-2">
-              <label className="crm-label">Line Items</label>
+              <div className="grid grid-cols-12 gap-2 items-center">
+                <label className="crm-label col-span-6 mb-0">Description</label>
+                <label className="crm-label col-span-2 mb-0">Qty</label>
+                <label className="crm-label col-span-3 mb-0">Unit Price</label>
+                <span className="col-span-1" />
+              </div>
               {items.map((it, i) => (
-                <div key={i} className="grid grid-cols-12 gap-2">
-                  <input required placeholder="Description" className="crm-input col-span-6 text-xs" value={it.description} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))} />
-                  <input type="number" min={0} step="0.01" className="crm-input col-span-2 text-xs" value={it.quantity} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, quantity: e.target.value } : x)))} />
-                  <input type="number" min={0} step="0.01" className="crm-input col-span-4 text-xs" value={it.unitPrice} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, unitPrice: e.target.value } : x)))} />
+                <div key={i} className="grid grid-cols-12 gap-2 items-center">
+                  <input required placeholder="Description" className="crm-input crm-input-sm col-span-6" value={it.description} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))} />
+                  <input type="number" min={0} step="0.01" className="crm-input crm-input-sm col-span-2" value={it.quantity} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, quantity: e.target.value } : x)))} />
+                  <input type="number" min={0} step="0.01" className="crm-input crm-input-sm col-span-3" value={it.unitPrice} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, unitPrice: e.target.value } : x)))} />
+                  <button
+                    type="button"
+                    disabled={items.length <= 1}
+                    onClick={() => setItems(items.filter((_, j) => j !== i))}
+                    title="Remove line item"
+                    className="col-span-1 h-[2.125rem] inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--ink-muted)] hover:text-rose-500 disabled:opacity-30 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               ))}
-              <button type="button" onClick={() => setItems([...items, { description: '', quantity: 1, unitPrice: 0 }])} className="text-xs font-medium text-[var(--accent)] hover:underline">+ Add line item</button>
+              <button type="button" onClick={() => setItems([...items, { description: '', quantity: 1, unitPrice: 0 }])} className="text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer">+ Add line item</button>
             </div>
             <div className="text-right font-mono text-xs border-t border-[var(--border-subtle)] pt-3">
               <p>Subtotal: {formatMoney(previewSubtotal, currency)} · Tax: {formatMoney(previewTax, currency)}</p>
@@ -537,12 +575,12 @@ export const TasksMeetingsModule: React.FC = () => {
               setTaskTitle('');
               setTaskDue('');
             }}
-            className="crm-card p-3.5 flex flex-wrap gap-2"
+            className="crm-card p-3.5 flex flex-wrap items-center gap-2"
           >
-            <input required className="crm-input text-xs flex-1 min-w-[160px]" placeholder="Add task or reminder..." value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} />
-            <input type="date" className="crm-input text-xs w-auto" value={taskDue} onChange={(e) => setTaskDue(e.target.value)} />
-            <select className="crm-input text-xs w-auto" value={taskPrio} onChange={(e) => setTaskPrio(e.target.value as typeof taskPrio)}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select>
-            <button type="submit" className="crm-btn-primary text-xs">Add</button>
+            <input required className="crm-input crm-input-sm flex-1 min-w-[160px]" placeholder="Add task or reminder..." value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} />
+            <input type="date" className="crm-input crm-input-sm w-auto min-w-[138px]" value={taskDue} onChange={(e) => setTaskDue(e.target.value)} />
+            <select className="crm-input crm-input-sm w-auto min-w-[104px]" value={taskPrio} onChange={(e) => setTaskPrio(e.target.value as typeof taskPrio)}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select>
+            <button type="submit" className="crm-btn-primary crm-btn-sm shrink-0">Add</button>
           </form>
 
           <div className="flex flex-wrap gap-1.5">
@@ -596,13 +634,22 @@ export const TasksMeetingsModule: React.FC = () => {
               setMeetings((p) => [r.meeting, ...p]);
               setMeetForm({ title: '', scheduledAt: '', durationMinutes: 30, meetingLink: '' });
             }}
-            className="crm-card p-4 space-y-2.5"
+            className="crm-card p-4 space-y-3"
           >
             <h3 className="text-sm font-bold flex items-center gap-1.5"><Calendar className="w-4 h-4 text-[var(--accent)]" /> Schedule Meeting</h3>
-            <input required className="crm-input text-xs" placeholder="Meeting title *" value={meetForm.title} onChange={(e) => setMeetForm({ ...meetForm, title: e.target.value })} />
-            <input required type="datetime-local" className="crm-input text-xs" value={meetForm.scheduledAt} onChange={(e) => setMeetForm({ ...meetForm, scheduledAt: e.target.value })} />
-            <input className="crm-input text-xs" placeholder="Google Meet / Zoom link (optional)" value={meetForm.meetingLink} onChange={(e) => setMeetForm({ ...meetForm, meetingLink: e.target.value })} />
-            <button type="submit" className="crm-btn-primary text-xs w-full">Schedule</button>
+            <div className="min-w-0">
+              <label className="crm-label">Meeting Title *</label>
+              <input required className="crm-input crm-input-sm" placeholder="e.g. Discovery call" value={meetForm.title} onChange={(e) => setMeetForm({ ...meetForm, title: e.target.value })} />
+            </div>
+            <div className="min-w-0">
+              <label className="crm-label">Date & Time *</label>
+              <input required type="datetime-local" className="crm-input crm-input-sm" value={meetForm.scheduledAt} onChange={(e) => setMeetForm({ ...meetForm, scheduledAt: e.target.value })} />
+            </div>
+            <div className="min-w-0">
+              <label className="crm-label">Meeting Link (optional)</label>
+              <input className="crm-input crm-input-sm" placeholder="Google Meet / Zoom link" value={meetForm.meetingLink} onChange={(e) => setMeetForm({ ...meetForm, meetingLink: e.target.value })} />
+            </div>
+            <button type="submit" className="crm-btn-primary crm-btn-sm w-full">Schedule</button>
           </form>
 
           <div className="crm-card p-4 space-y-2.5">

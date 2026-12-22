@@ -76,6 +76,12 @@ import {
   logCrmActivity,
 } from './crmService.ts';
 import { buildOpenApiSpec } from './openApiSpec.ts';
+import {
+  buildN8nLeadPipelineBlueprint,
+  computeLeadTemperature,
+  scoreLeadIntake,
+} from './leadScoring.ts';
+import { runLeadAutomationPipeline } from './leadPipeline.ts';
 import type { SiteContent } from '../data/siteContent.ts';
 
 interface AuthContextRequest extends Request {
@@ -1210,18 +1216,28 @@ export function createCrmV1Router(deps: {
       return;
     }
     try {
+      const baselineQual = scoreLeadIntake({
+        fullName: parsed.data.fullName,
+        email: parsed.data.email,
+        phone: parsed.data.phone,
+        companyName: parsed.data.companyName,
+        budgetRange: parsed.data.budgetRange,
+        requiredService: parsed.data.requiredService,
+        projectDescription: parsed.data.projectDescription,
+      });
       const [created] = await db
         .insert(leads)
         .values({
           leadCode: generateEntityCode('LD'),
           ...parsed.data,
+          aiQualification: baselineQual,
         })
         .returning();
       await db.insert(leadNotes).values({
         leadId: created.id,
         author: actorName(req),
         kind: 'note',
-        body: `Lead created manually (${created.source}).`,
+        body: `Lead created manually (${created.source}). Baseline temperature: ${baselineQual.temperature.toUpperCase()} (${baselineQual.impactScore}/100).`,
       });
       await logCrmActivity({
         actor: actorName(req),
@@ -1253,6 +1269,9 @@ export function createCrmV1Router(deps: {
           estimatedPriority: z.string().optional(),
           suggestedNextAction: z.string().optional(),
           impactScore: z.number().optional(),
+          temperature: z.enum(['hot', 'warm', 'cold']).optional(),
+          scoringSource: z.enum(['gemini_ai', 'rule_based']).optional(),
+          reasoning: z.string().optional(),
           ready: z.boolean().optional(),
           evaluatedAt: z.string().optional(),
           reviewedByOwner: z.boolean().optional(),
@@ -1507,13 +1526,16 @@ Description: ${lead.projectDescription || 'No description'}`;
       });
       const text = response.text || '{}';
       const parsedAi = JSON.parse(text) as Record<string, unknown>;
+      const impactScore = Math.max(0, Math.min(100, Math.round(Number(parsedAi.impactScore) || 0)));
       const qualification = {
         summary: String(parsedAi.summary || ''),
         category: String(parsedAi.category || ''),
         requestedServices: Array.isArray(parsedAi.requestedServices) ? parsedAi.requestedServices.map(String).slice(0, 6) : [],
         estimatedPriority: String(parsedAi.estimatedPriority || 'medium'),
         suggestedNextAction: String(parsedAi.suggestedNextAction || ''),
-        impactScore: Math.max(0, Math.min(100, Math.round(Number(parsedAi.impactScore) || 0))),
+        impactScore,
+        temperature: computeLeadTemperature(impactScore),
+        scoringSource: 'gemini_ai' as const,
         ready: Boolean(parsedAi.ready),
         evaluatedAt: new Date().toISOString(),
         reviewedByOwner: false,
@@ -1529,7 +1551,7 @@ Description: ${lead.projectDescription || 'No description'}`;
         leadId: lead.id,
         author: 'ai-qualifier',
         kind: 'ai_qualification',
-        body: `AI Qualification draft ready (impact ${qualification.impactScore}/100): ${qualification.summary}`,
+        body: `AI Qualification draft ready (${qualification.temperature.toUpperCase()}, impact ${qualification.impactScore}/100): ${qualification.summary}`,
       });
       res.json({ lead: updated, qualification });
     } catch (err) {
@@ -2752,14 +2774,214 @@ Description: ${lead.projectDescription || 'No description'}`;
     return found.length > 0;
   }
 
+  // Full 16-step Lead Automation Pipeline webhook (n8n / external forms)
+  router.post('/webhooks/lead-pipeline', requireAdminOrApiKey('webhooks:write'), async (req: AuthContextRequest, res) => {
+    try {
+      if (await checkIdempotency(req)) {
+        return void res.status(200).json({ ok: true, deduplicated: true });
+      }
+      const idemKey = typeof req.headers['x-idempotency-key'] === 'string' ? req.headers['x-idempotency-key'].trim() : null;
+      const result = await runLeadAutomationPipeline(req.body ?? {}, {
+        actor: actorName(req),
+        triggerSource: 'webhook',
+        idempotencyKey: idemKey,
+        useGeminiIfConfigured: true,
+      });
+      res.status(result.httpStatus).json(result);
+    } catch (err) {
+      dbErr(res, err, 'Lead automation pipeline webhook failed');
+    }
+  });
+
+  router.get('/automation/lead-pipeline/blueprint', requireAdmin, (req, res) => {
+    const origin = `${req.protocol}://${req.get('host') || 'localhost:3000'}`;
+    const blueprint = buildN8nLeadPipelineBlueprint(origin);
+    if (req.query.download === '1') {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="n8n-16-step-lead-pipeline.json"');
+    }
+    res.json(blueprint);
+  });
+
+  router.get('/automation/lead-pipeline/runs', requireAdmin, async (_req, res) => {
+    try {
+      const rows = await db
+        .select()
+        .from(webhookEvents)
+        .where(
+          or(
+            eq(webhookEvents.endpoint, '/api/v1/webhooks/lead-pipeline'),
+            ilike(webhookEvents.eventType, 'pipeline.lead.%')
+          )
+        )
+        .orderBy(desc(webhookEvents.createdAt))
+        .limit(30);
+      res.json({ runs: rows });
+    } catch (err) {
+      dbErr(res, err, 'Failed to fetch pipeline runs');
+    }
+  });
+
+  router.post('/automation/lead-pipeline/test', requireAdmin, async (req: AuthContextRequest, res) => {
+    try {
+      const payload = req.body?.payload && typeof req.body.payload === 'object' ? req.body.payload : {};
+      const result = await runLeadAutomationPipeline(payload, {
+        actor: actorName(req),
+        triggerSource: 'test_runner',
+        skipOutboundWebhooks: Boolean(req.body?.skipOutboundWebhooks),
+        useGeminiIfConfigured: Boolean(req.body?.useGeminiIfConfigured),
+      });
+      res.status(result.httpStatus).json(result);
+    } catch (err) {
+      dbErr(res, err, 'Lead pipeline test run failed');
+    }
+  });
+
+  // Check existing lead by email or phone (Step 05 HTTP Request alternative to direct PostgreSQL)
+  router.get('/webhooks/leads/check', requireAdminOrApiKey('webhooks:write'), async (req, res) => {
+    const email = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
+    const phone = typeof req.query.phone === 'string' ? req.query.phone.replace(/\D/g, '') : '';
+    if (!email && phone.length < 7) {
+      return void res.status(400).json({ error: 'Provide ?email= or ?phone= (7+ digits) to check for duplicates.' });
+    }
+    try {
+      const conds = [isNull(leads.deletedAt)];
+      if (email) conds.push(sql`lower(${leads.email}) = ${email}`);
+      else conds.push(sql`regexp_replace(coalesce(${leads.phone}, ''), '\\D', '', 'g') = ${phone}`);
+      const [match] = await db.select().from(leads).where(and(...conds)).limit(1);
+      res.json({ duplicate: Boolean(match), lead: match ?? null });
+    } catch (err) {
+      dbErr(res, err, 'Duplicate lead check failed');
+    }
+  });
+
+  // Update lead fields/status/temperature from n8n HTTP Request node
+  router.patch('/webhooks/leads/:id', requireAdminOrApiKey('webhooks:write'), async (req: AuthContextRequest, res) => {
+    if (!isValidUuid(req.params.id)) return void res.status(400).json({ error: 'Invalid lead ID.' });
+    const parsed = leadSchema.partial().extend({
+      aiQualification: z
+        .object({
+          summary: z.string().optional(),
+          category: z.string().optional(),
+          requestedServices: z.array(z.string()).optional(),
+          estimatedPriority: z.string().optional(),
+          suggestedNextAction: z.string().optional(),
+          impactScore: z.number().optional(),
+          temperature: z.enum(['hot', 'warm', 'cold']).optional(),
+          scoringSource: z.enum(['gemini_ai', 'rule_based']).optional(),
+          reasoning: z.string().optional(),
+          ready: z.boolean().optional(),
+          evaluatedAt: z.string().optional(),
+          reviewedByOwner: z.boolean().optional(),
+        })
+        .nullable()
+        .optional(),
+    }).safeParse(req.body ?? {});
+    if (!parsed.success) return void res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid lead update payload.' });
+    try {
+      const [updated] = await db
+        .update(leads)
+        .set({ ...parsed.data, updatedAt: new Date() })
+        .where(and(eq(leads.id, req.params.id), isNull(leads.deletedAt)))
+        .returning();
+      if (!updated) return void res.status(404).json({ error: 'Lead not found.' });
+      res.json({ ok: true, lead: updated });
+    } catch (err) {
+      dbErr(res, err, 'Webhook lead update failed');
+    }
+  });
+
+  // Append note / repeat inquiry log on duplicate lead (Step 06b)
+  router.post('/webhooks/leads/:id/notes', requireAdminOrApiKey('webhooks:write'), async (req: AuthContextRequest, res) => {
+    if (!isValidUuid(req.params.id)) return void res.status(400).json({ error: 'Invalid lead ID.' });
+    const body = typeof req.body?.body === 'string' ? req.body.body.trim() : '';
+    const kind = typeof req.body?.kind === 'string' ? req.body.kind : 'note';
+    if (!body) return void res.status(400).json({ error: 'Note body is required.' });
+    try {
+      const [note] = await db
+        .insert(leadNotes)
+        .values({
+          leadId: req.params.id,
+          author: actorName(req),
+          kind: ['note', 'call', 'email', 'status_change', 'ai_qualification', 'merge'].includes(kind) ? kind : 'note',
+          body: body.slice(0, 3000),
+        })
+        .returning();
+      res.status(201).json({ ok: true, note });
+    } catch (err) {
+      dbErr(res, err, 'Webhook lead note failed');
+    }
+  });
+
+  // Create follow-up task from n8n HTTP Request node (Step 14)
+  router.post('/webhooks/tasks', requireAdminOrApiKey('webhooks:write'), async (req: AuthContextRequest, res) => {
+    const schema = z.object({
+      title: z.string().min(2).max(160),
+      description: z.string().max(2000).optional().default(''),
+      priority: z.enum(PRIORITIES).optional().default('high'),
+      status: z.enum(['todo', 'in_progress', 'completed', 'cancelled']).optional().default('todo'),
+      dueDate: optionalDate,
+      leadId: z.string().uuid().optional().nullable(),
+      clientId: z.string().uuid().optional().nullable(),
+      projectId: z.string().uuid().optional().nullable(),
+    });
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!parsed.success) return void res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid task payload.' });
+    try {
+      const [created] = await db.insert(tasks).values(parsed.data).returning();
+      await createNotification({
+        kind: 'task',
+        title: `Follow-up task: ${created.title}`,
+        body: parsed.data.description.slice(0, 200),
+        entityType: 'task',
+        entityId: created.id,
+      });
+      res.status(201).json({ ok: true, task: created });
+    } catch (err) {
+      dbErr(res, err, 'Webhook task creation failed');
+    }
+  });
+
   router.post('/webhooks/leads', requireAdminOrApiKey('webhooks:write'), async (req: AuthContextRequest, res) => {
     try {
       if (await checkIdempotency(req)) {
         return void res.status(200).json({ ok: true, deduplicated: true });
       }
-      const parsed = leadSchema.safeParse({ source: 'n8n_webhook', ...req.body });
+      const parsed = leadSchema.extend({
+        aiQualification: z
+          .object({
+            summary: z.string().optional(),
+            category: z.string().optional(),
+            requestedServices: z.array(z.string()).optional(),
+            estimatedPriority: z.string().optional(),
+            suggestedNextAction: z.string().optional(),
+            impactScore: z.number().optional(),
+            temperature: z.enum(['hot', 'warm', 'cold']).optional(),
+            scoringSource: z.enum(['gemini_ai', 'rule_based']).optional(),
+            reasoning: z.string().optional(),
+            ready: z.boolean().optional(),
+            evaluatedAt: z.string().optional(),
+            reviewedByOwner: z.boolean().optional(),
+          })
+          .nullable()
+          .optional(),
+      }).safeParse({ source: 'n8n_webhook', ...req.body });
       if (!parsed.success) return void res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid lead webhook payload.' });
-      const [created] = await db.insert(leads).values({ leadCode: generateEntityCode('LD'), ...parsed.data }).returning();
+      const qual =
+        parsed.data.aiQualification ??
+        scoreLeadIntake({
+          fullName: parsed.data.fullName,
+          email: parsed.data.email,
+          phone: parsed.data.phone,
+          companyName: parsed.data.companyName,
+          budgetRange: parsed.data.budgetRange,
+          requiredService: parsed.data.requiredService,
+          projectDescription: parsed.data.projectDescription,
+        });
+      const [created] = await db
+        .insert(leads)
+        .values({ leadCode: generateEntityCode('LD'), ...parsed.data, aiQualification: qual })
+        .returning();
       const idemKey = typeof req.headers['x-idempotency-key'] === 'string' ? req.headers['x-idempotency-key'].trim() : null;
       await db.insert(webhookEvents).values({
         direction: 'inbound',

@@ -1,6 +1,12 @@
 import { adminApiFetch } from './api';
 
+export const EDITORIAL_VIDEO_URL =
+  'https://designerstephen.github.io/public-assets/videos/serene-art-hero.mp4';
+
+export const EDITORIAL_FALLBACK_BG = 'hsl(201, 100%, 13%)';
+
 export type ThemePresetId =
+  | 'editorial'
   | 'light'
   | 'dark'
   | 'midnight'
@@ -37,6 +43,7 @@ export interface ThemeConfig {
   radius: RadiusOption;
   shadow: ShadowOption;
   density: DensityOption;
+  videoBackdrop?: boolean;
 }
 
 export interface ThemePresetMeta {
@@ -46,9 +53,30 @@ export interface ThemePresetMeta {
   isDark: boolean;
   colors: ThemeColors;
   chartPalette: [string, string, string, string, string, string];
+  defaultFont?: FontOption;
+  defaultVideoBackdrop?: boolean;
 }
 
 export const THEME_PRESETS: ThemePresetMeta[] = [
+  {
+    id: 'editorial',
+    name: 'Editorial Cinematic',
+    description: 'Instrument Serif, deep navy & serene video',
+    isDark: false,
+    defaultFont: 'inter',
+    defaultVideoBackdrop: true,
+    colors: {
+      primary: '#000000',
+      secondary: '#3D4E66',
+      accent: '#0F172A',
+      background: '#F4F7FA',
+      sidebar: '#FFFFFF',
+      card: '#FFFFFF',
+      text: '#0F172A',
+      border: '#DCE3EC',
+    },
+    chartPalette: ['#0F172A', '#3D4E66', '#002B42', '#334155', '#64748B', '#0284C7'],
+  },
   {
     id: 'light',
     name: 'Light',
@@ -188,22 +216,23 @@ export const THEME_PRESETS: ThemePresetMeta[] = [
 ];
 
 export const DEFAULT_THEME_CONFIG: ThemeConfig = {
-  preset: 'light',
+  preset: 'editorial',
   isDark: false,
   colors: { ...THEME_PRESETS[0].colors },
   chartPalette: [...THEME_PRESETS[0].chartPalette] as ThemeConfig['chartPalette'],
-  font: 'jakarta',
+  font: 'inter',
   fontSize: 'md',
-  radius: 'rounded',
+  radius: 'soft',
   shadow: 'subtle',
   density: 'comfortable',
+  videoBackdrop: true,
 };
 
-const STORAGE_KEY = 'abhinav_admin_theme_config_v2';
+const STORAGE_KEY = 'abhinav_admin_theme_config_v3';
 
 function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.replace('#', '').trim();
-  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return `rgba(37, 99, 235, ${alpha})`;
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return `rgba(15, 23, 42, ${alpha})`;
   const r = Number.parseInt(clean.slice(0, 2), 16);
   const g = Number.parseInt(clean.slice(2, 4), 16);
   const b = Number.parseInt(clean.slice(4, 6), 16);
@@ -221,7 +250,7 @@ function isHexDark(hex: string): boolean {
 
 const FONT_STACKS: Record<FontOption, string> = {
   jakarta: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  inter: '"Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif',
+  inter: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
   dm: '"DM Sans", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif',
   system: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
 };
@@ -240,9 +269,9 @@ const SHADOW_VALUES: Record<ShadowOption, { light: string; dark: string }> = {
 };
 
 const FONT_SIZE_PX: Record<FontSizeOption, string> = {
-  sm: '14.5px',
-  md: '16px',
-  lg: '17px',
+  sm: '15px',
+  md: '16.5px',
+  lg: '18px',
 };
 
 export function createConfigFromPreset(presetId: ThemePresetId, prev?: Partial<ThemeConfig>): ThemeConfig {
@@ -252,11 +281,12 @@ export function createConfigFromPreset(presetId: ThemePresetId, prev?: Partial<T
     isDark: meta.isDark,
     colors: { ...meta.colors },
     chartPalette: [...meta.chartPalette] as ThemeConfig['chartPalette'],
-    font: prev?.font ?? 'jakarta',
+    font: meta.defaultFont ?? prev?.font ?? 'jakarta',
     fontSize: prev?.fontSize ?? 'md',
-    radius: prev?.radius ?? 'rounded',
+    radius: meta.id === 'editorial' ? 'soft' : (prev?.radius ?? 'rounded'),
     shadow: prev?.shadow ?? (meta.isDark ? 'none' : 'subtle'),
     density: prev?.density ?? 'comfortable',
+    videoBackdrop: meta.defaultVideoBackdrop ?? false,
   };
 }
 
@@ -265,10 +295,12 @@ export function applyThemeToDocument(config: ThemeConfig): void {
   const root = document.documentElement;
   const darkSurface = isHexDark(config.colors.background);
   const darkSidebar = isHexDark(config.colors.sidebar);
+  const isEditorial = config.preset === 'editorial';
 
   root.classList.toggle('dark', darkSurface);
   root.dataset.theme = config.preset;
   root.dataset.density = config.density;
+  root.dataset.videoBackdrop = config.videoBackdrop ? 'on' : 'off';
 
   root.style.setProperty('--bg-page', config.colors.background);
   root.style.setProperty('--bg-surface', config.colors.card);
@@ -278,26 +310,32 @@ export function applyThemeToDocument(config: ThemeConfig): void {
   );
   root.style.setProperty('--bg-sidebar', config.colors.sidebar);
   root.style.setProperty('--sidebar-ink', darkSidebar ? '#E2E8F0' : config.colors.text);
-  root.style.setProperty('--sidebar-muted', darkSidebar ? '#94A3B8' : '#64748B');
+  root.style.setProperty('--sidebar-muted', darkSidebar ? '#94A3B8' : (isEditorial ? 'hsl(215, 25%, 32%)' : '#64748B'));
   root.style.setProperty(
     '--sidebar-border',
     darkSidebar ? 'rgba(148, 163, 184, 0.16)' : config.colors.border
   );
   root.style.setProperty(
     '--sidebar-hover',
-    darkSidebar ? 'rgba(255, 255, 255, 0.08)' : hexToRgba(config.colors.primary, 0.06)
+    darkSidebar ? 'rgba(255, 255, 255, 0.08)' : hexToRgba(config.colors.primary, 0.05)
   );
 
   root.style.setProperty('--ink-primary', config.colors.text);
-  root.style.setProperty('--ink-secondary', darkSurface ? '#CBD5E1' : config.colors.secondary);
-  root.style.setProperty('--ink-muted', darkSurface ? '#94A3B8' : '#64748B');
+  root.style.setProperty(
+    '--ink-secondary',
+    darkSurface ? '#CBD5E1' : (isEditorial ? 'hsl(215, 25%, 32%)' : config.colors.secondary)
+  );
+  root.style.setProperty(
+    '--ink-muted',
+    darkSurface ? '#94A3B8' : (isEditorial ? 'hsl(215, 25%, 32%)' : '#64748B')
+  );
 
   root.style.setProperty('--accent', config.colors.primary);
-  root.style.setProperty('--accent-soft', hexToRgba(config.colors.primary, darkSurface ? 0.18 : 0.1));
+  root.style.setProperty('--accent-soft', hexToRgba(config.colors.primary, darkSurface ? 0.18 : 0.08));
   root.style.setProperty('--accent-purple', config.colors.accent);
-  root.style.setProperty('--accent-purple-soft', hexToRgba(config.colors.accent, darkSurface ? 0.18 : 0.1));
+  root.style.setProperty('--accent-purple-soft', hexToRgba(config.colors.accent, darkSurface ? 0.18 : 0.08));
   root.style.setProperty('--accent-gold', config.colors.accent);
-  root.style.setProperty('--accent-gold-bg', hexToRgba(config.colors.accent, darkSurface ? 0.18 : 0.1));
+  root.style.setProperty('--accent-gold-bg', hexToRgba(config.colors.accent, darkSurface ? 0.18 : 0.08));
 
   root.style.setProperty('--border-subtle', config.colors.border);
   root.style.setProperty(
@@ -324,9 +362,7 @@ export function loadLocalThemeConfig(): ThemeConfig {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      // Fall back to legacy dark toggle key if present
-      const legacy = window.localStorage.getItem('abhinav_admin_theme_v1');
-      return legacy === 'dark' ? createConfigFromPreset('dark') : DEFAULT_THEME_CONFIG;
+      return DEFAULT_THEME_CONFIG;
     }
     const parsed = JSON.parse(raw) as Partial<ThemeConfig>;
     return normalizeThemeConfig(parsed);
@@ -348,9 +384,12 @@ export function normalizeThemeConfig(raw: Partial<ThemeConfig> | undefined): The
     text: typeof raw.colors?.text === 'string' ? raw.colors.text : presetMeta.colors.text,
     border: typeof raw.colors?.border === 'string' ? raw.colors.border : presetMeta.colors.border,
   };
-  const palette = Array.isArray(raw.chartPalette) && raw.chartPalette.length === 6
-    ? (raw.chartPalette.map((c, idx) => (typeof c === 'string' ? c : presetMeta.chartPalette[idx])) as ThemeConfig['chartPalette'])
-    : ([...presetMeta.chartPalette] as ThemeConfig['chartPalette']);
+  const palette =
+    Array.isArray(raw.chartPalette) && raw.chartPalette.length === 6
+      ? (raw.chartPalette.map((c, idx) =>
+          typeof c === 'string' ? c : presetMeta.chartPalette[idx]
+        ) as ThemeConfig['chartPalette'])
+      : ([...presetMeta.chartPalette] as ThemeConfig['chartPalette']);
   return {
     preset: presetMeta.id,
     isDark: isHexDark(colors.background),
@@ -358,7 +397,7 @@ export function normalizeThemeConfig(raw: Partial<ThemeConfig> | undefined): The
     chartPalette: palette,
     font: (['jakarta', 'inter', 'dm', 'system'] as FontOption[]).includes(raw.font as FontOption)
       ? (raw.font as FontOption)
-      : 'jakarta',
+      : (presetMeta.defaultFont ?? 'jakarta'),
     fontSize: (['sm', 'md', 'lg'] as FontSizeOption[]).includes(raw.fontSize as FontSizeOption)
       ? (raw.fontSize as FontSizeOption)
       : 'md',
@@ -371,6 +410,10 @@ export function normalizeThemeConfig(raw: Partial<ThemeConfig> | undefined): The
       ? 'none'
       : 'subtle',
     density: raw.density === 'compact' ? 'compact' : 'comfortable',
+    videoBackdrop:
+      typeof raw.videoBackdrop === 'boolean'
+        ? raw.videoBackdrop
+        : Boolean(presetMeta.defaultVideoBackdrop),
   };
 }
 

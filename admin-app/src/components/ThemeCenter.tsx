@@ -70,7 +70,7 @@ export const ThemeCenter: React.FC<{
             <Palette className="w-4 h-4 text-[var(--accent)]" /> Theme Customization Center
           </h3>
           <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-            Choose from 8 curated themes or customize colors, typography, radius, shadows, density, and chart palettes with live preview.
+            Choose from 9 curated themes — including Editorial Cinematic with video — or customize colors, typography, radius, shadows, density, and chart palettes.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -89,10 +89,21 @@ export const ThemeCenter: React.FC<{
         </div>
       )}
 
-      {/* 8 Theme Presets */}
+      {/* 9 Theme Presets */}
       <div className="space-y-2.5">
-        <p className="crm-label mb-1">Preset Themes (8)</p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="crm-label mb-0">Preset Themes (9)</p>
+          <label className="inline-flex items-center gap-2 text-xs text-[var(--ink-secondary)] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={Boolean(value.videoBackdrop)}
+              onChange={(e) => onChange({ ...value, videoBackdrop: e.target.checked })}
+              className="rounded border-[var(--border-strong)] accent-[#000000]"
+            />
+            <span>Cinematic video backdrop (Editorial theme)</span>
+          </label>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {THEME_PRESETS.map((preset) => {
             const active = value.preset === preset.id;
             return (
@@ -107,20 +118,42 @@ export const ThemeCenter: React.FC<{
                 }`}
               >
                 <div
-                  className="h-12 rounded-lg overflow-hidden flex border mb-2.5"
-                  style={{ borderColor: preset.colors.border, backgroundColor: preset.colors.background }}
+                  className="h-12 rounded-lg overflow-hidden flex border mb-2.5 relative"
+                  style={{
+                    borderColor: preset.colors.border,
+                    backgroundColor: preset.id === 'editorial' ? 'hsl(201, 100%, 13%)' : preset.colors.background,
+                  }}
                 >
-                  <div className="w-1/4 h-full" style={{ backgroundColor: preset.colors.sidebar }} />
-                  <div className="flex-1 p-1.5 flex flex-col justify-between">
-                    <div className="flex gap-1">
-                      <span className="h-2 w-7 rounded-xs" style={{ backgroundColor: preset.colors.primary }} />
-                      <span className="h-2 w-4 rounded-xs" style={{ backgroundColor: preset.colors.accent }} />
+                  {preset.id === 'editorial' ? (
+                    <div
+                      className="w-full h-full flex items-center justify-between px-3"
+                      style={{
+                        background:
+                          'linear-gradient(120deg, rgba(255,255,255,0.92) 0%, rgba(244,247,250,0.82) 55%, rgba(0,43,66,0.35) 100%)',
+                      }}
+                    >
+                      <span className="editorial-brand text-lg text-[#0f172a] leading-none">
+                        Abhinav<sup className="text-[8px]">®</sup>
+                      </span>
+                      <span className="px-2.5 py-1 rounded-full bg-[#000000] text-white text-[9px] font-medium">
+                        Action
+                      </span>
                     </div>
-                    <div className="flex gap-1">
-                      <div className="flex-1 h-4 rounded-xs border" style={{ backgroundColor: preset.colors.card, borderColor: preset.colors.border }} />
-                      <div className="flex-1 h-4 rounded-xs border" style={{ backgroundColor: preset.colors.card, borderColor: preset.colors.border }} />
-                    </div>
-                  </div>
+                  ) : (
+                    <>
+                      <div className="w-1/4 h-full" style={{ backgroundColor: preset.colors.sidebar }} />
+                      <div className="flex-1 p-1.5 flex flex-col justify-between">
+                        <div className="flex gap-1">
+                          <span className="h-2 w-7 rounded-xs" style={{ backgroundColor: preset.colors.primary }} />
+                          <span className="h-2 w-4 rounded-xs" style={{ backgroundColor: preset.colors.accent }} />
+                        </div>
+                        <div className="flex gap-1">
+                          <div className="flex-1 h-4 rounded-xs border" style={{ backgroundColor: preset.colors.card, borderColor: preset.colors.border }} />
+                          <div className="flex-1 h-4 rounded-xs border" style={{ backgroundColor: preset.colors.card, borderColor: preset.colors.border }} />
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-[var(--ink-primary)]">{preset.name}</span>
@@ -183,11 +216,11 @@ export const ThemeCenter: React.FC<{
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-            <div>
-              <label className="crm-label">Font</label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+            <div className="min-w-0">
+              <label className="crm-label" title="Font">Font</label>
               <select
-                className="crm-input py-1.5 text-xs"
+                className="crm-input crm-input-sm"
                 value={value.font}
                 onChange={(e) => onChange({ ...value, font: e.target.value as FontOption })}
               >
@@ -197,10 +230,10 @@ export const ThemeCenter: React.FC<{
                 <option value="system">System UI</option>
               </select>
             </div>
-            <div>
-              <label className="crm-label">Font Size</label>
+            <div className="min-w-0">
+              <label className="crm-label" title="Font Size">Font Size</label>
               <select
-                className="crm-input py-1.5 text-xs"
+                className="crm-input crm-input-sm"
                 value={value.fontSize}
                 onChange={(e) => onChange({ ...value, fontSize: e.target.value as FontSizeOption })}
               >
@@ -209,10 +242,10 @@ export const ThemeCenter: React.FC<{
                 <option value="lg">Large</option>
               </select>
             </div>
-            <div>
-              <label className="crm-label">Corner Radius</label>
+            <div className="min-w-0">
+              <label className="crm-label" title="Corner Radius">Corner Radius</label>
               <select
-                className="crm-input py-1.5 text-xs"
+                className="crm-input crm-input-sm"
                 value={value.radius}
                 onChange={(e) => onChange({ ...value, radius: e.target.value as RadiusOption })}
               >
@@ -221,10 +254,10 @@ export const ThemeCenter: React.FC<{
                 <option value="soft">Soft (18px)</option>
               </select>
             </div>
-            <div>
-              <label className="crm-label">Card Shadow</label>
+            <div className="min-w-0">
+              <label className="crm-label" title="Card Shadow">Card Shadow</label>
               <select
-                className="crm-input py-1.5 text-xs"
+                className="crm-input crm-input-sm"
                 value={value.shadow}
                 onChange={(e) => onChange({ ...value, shadow: e.target.value as ShadowOption })}
               >
@@ -234,10 +267,10 @@ export const ThemeCenter: React.FC<{
                 <option value="elevated">Elevated</option>
               </select>
             </div>
-            <div>
-              <label className="crm-label">Density</label>
+            <div className="min-w-0">
+              <label className="crm-label" title="Density">Density</label>
               <select
-                className="crm-input py-1.5 text-xs"
+                className="crm-input crm-input-sm"
                 value={value.density}
                 onChange={(e) => onChange({ ...value, density: e.target.value as DensityOption })}
               >

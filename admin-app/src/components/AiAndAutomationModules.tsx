@@ -24,6 +24,7 @@ import {
   type WebhookEventRecord,
   type WorkflowRecord,
 } from '../crmTypes';
+import { LeadPipelineFlowPanel } from './LeadPipelineFlowPanel';
 
 // =============================================================================
 // AI ASSISTANT (Provider-agnostic, uses real portfolio & KB context)
@@ -93,7 +94,7 @@ export const AiAssistantModule: React.FC = () => {
           )}
         </div>
 
-        <form onSubmit={send} className="flex gap-2">
+        <form onSubmit={send} className="flex items-center gap-2">
           <input className="crm-input flex-1" value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="e.g. Draft a follow-up email for a founder interested in an n8n WhatsApp lead bot..." />
           <button type="submit" disabled={busy} className="crm-btn-primary shrink-0">
             <Send className="w-3.5 h-3.5" /> {busy ? 'Thinking...' : 'Generate'}
@@ -211,6 +212,8 @@ export const N8nIntegrationsModule: React.FC = () => {
       {notice && <div className="rounded-lg border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/30 px-4 py-2.5 text-xs text-emerald-800 dark:text-emerald-300">{notice}</div>}
       {error && <div className="rounded-lg border border-rose-300 bg-rose-50 dark:bg-rose-950/30 px-4 py-2.5 text-xs text-rose-800 dark:text-rose-300">{error}</div>}
 
+      <LeadPipelineFlowPanel />
+
       <div className="crm-card overflow-x-auto">
         <table className="w-full text-left text-xs">
           <thead className="bg-[var(--bg-page)] border-b border-[var(--border-subtle)] text-[var(--ink-muted)]">
@@ -313,18 +316,18 @@ export const N8nIntegrationsModule: React.FC = () => {
             }}
             className="crm-card max-w-lg w-full p-6 space-y-3"
           >
-            <div className="flex justify-between"><h3 className="text-lg font-bold">Register n8n Workflow</h3><button type="button" onClick={() => setShowModal(false)}><X className="w-5 h-5" /></button></div>
-            <div><label className="crm-label">Name *</label><input required className="crm-input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
-            <div className="grid grid-cols-2 gap-3">
-              <div><label className="crm-label">Trigger Event</label><select className="crm-input" value={form.triggerEvent} onChange={(e) => setForm({ ...form, triggerEvent: e.target.value })}><option value="lead.created">lead.created</option><option value="lead.qualified">lead.qualified</option><option value="client.created">client.created</option><option value="invoice.created">invoice.created</option><option value="content.approved">content.approved</option><option value="manual">manual</option></select></div>
-              <div><label className="crm-label">HTTP Method</label><select className="crm-input" value={form.httpMethod} onChange={(e) => setForm({ ...form, httpMethod: e.target.value as typeof form.httpMethod })}><option>POST</option><option>PUT</option><option>PATCH</option><option>GET</option><option>DELETE</option></select></div>
+            <div className="flex justify-between items-center"><h3 className="text-lg font-bold">Register n8n Workflow</h3><button type="button" onClick={() => setShowModal(false)}><X className="w-5 h-5 text-[var(--ink-muted)]" /></button></div>
+            <div className="min-w-0"><label className="crm-label">Name *</label><input required className="crm-input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-end">
+              <div className="min-w-0"><label className="crm-label">Trigger Event</label><select className="crm-input" value={form.triggerEvent} onChange={(e) => setForm({ ...form, triggerEvent: e.target.value })}><option value="lead.created">lead.created</option><option value="lead.qualified">lead.qualified</option><option value="client.created">client.created</option><option value="invoice.created">invoice.created</option><option value="content.approved">content.approved</option><option value="manual">manual</option></select></div>
+              <div className="min-w-0"><label className="crm-label">HTTP Method</label><select className="crm-input" value={form.httpMethod} onChange={(e) => setForm({ ...form, httpMethod: e.target.value as typeof form.httpMethod })}><option>POST</option><option>PUT</option><option>PATCH</option><option>GET</option><option>DELETE</option></select></div>
             </div>
-            <div><label className="crm-label">Public Webhook URL (https://...)</label><input className="crm-input font-mono text-xs" placeholder="https://n8n.yourdomain.com/webhook/..." value={form.webhookUrl} onChange={(e) => setForm({ ...form, webhookUrl: e.target.value })} /></div>
-            <div className="grid grid-cols-2 gap-3">
-              <div><label className="crm-label">Auth Type</label><select className="crm-input" value={form.authType} onChange={(e) => setForm({ ...form, authType: e.target.value as typeof form.authType })}><option value="none">None</option><option value="bearer_env">Bearer Token (Env)</option><option value="header_env">Secret Header (Env)</option><option value="hmac_env">HMAC SHA-256 (Env)</option></select></div>
-              <div><label className="crm-label">Secret Env Var Name</label><input className="crm-input font-mono text-xs" placeholder="N8N_WEBHOOK_SECRET" value={form.authSecretEnvName} onChange={(e) => setForm({ ...form, authSecretEnvName: e.target.value })} /></div>
+            <div className="min-w-0"><label className="crm-label">Public Webhook URL (https://...)</label><input className="crm-input font-mono text-xs" placeholder="https://n8n.yourdomain.com/webhook/..." value={form.webhookUrl} onChange={(e) => setForm({ ...form, webhookUrl: e.target.value })} /></div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-end">
+              <div className="min-w-0"><label className="crm-label">Auth Type</label><select className="crm-input" value={form.authType} onChange={(e) => setForm({ ...form, authType: e.target.value as typeof form.authType })}><option value="none">None</option><option value="bearer_env">Bearer Token (Env)</option><option value="header_env">Secret Header (Env)</option><option value="hmac_env">HMAC SHA-256 (Env)</option></select></div>
+              <div className="min-w-0"><label className="crm-label" title="Secret Env Var Name">Secret Env Var Name</label><input className="crm-input font-mono text-xs" placeholder="N8N_WEBHOOK_SECRET" value={form.authSecretEnvName} onChange={(e) => setForm({ ...form, authSecretEnvName: e.target.value })} /></div>
             </div>
-            <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={form.isEnabled} onChange={(e) => setForm({ ...form, isEnabled: e.target.checked })} /> Enable automatic trigger delivery</label>
+            <label className="flex items-center gap-2 text-xs pt-1"><input type="checkbox" checked={form.isEnabled} onChange={(e) => setForm({ ...form, isEnabled: e.target.checked })} /> Enable automatic trigger delivery</label>
             <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={() => setShowModal(false)} className="crm-btn-secondary">Cancel</button><button type="submit" className="crm-btn-primary">Register Workflow</button></div>
           </form>
         </div>
@@ -365,11 +368,11 @@ export const ApiManagementModule: React.FC = () => {
   };
 
   const origin = getApiBaseUrl() || (typeof window !== 'undefined' ? window.location.origin : 'https://your-domain.com');
-  const curlExample = `curl -X POST "${origin}/api/v1/webhooks/leads" \\
+  const curlExample = `curl -X POST "${origin}/api/v1/webhooks/lead-pipeline" \\
   -H "Content-Type: application/json" \\
   -H "X-API-Key: ak_live_YOUR_KEY" \\
   -H "X-Idempotency-Key: n8n-exec-001" \\
-  -d '{"fullName":"Riya Sharma","email":"riya@example.com","requiredService":"n8n Automation","source":"n8n_webhook"}'`;
+  -d '{"name":"Riya Sharma","email":"riya@example.com","phone":"+91 98765 43210","company":"Acme Ops","service":"n8n Automation","budget":"₹1L","message":"Need an automated lead CRM pipeline this week."}'`;
 
   return (
     <div className="space-y-5">
@@ -380,9 +383,9 @@ export const ApiManagementModule: React.FC = () => {
 
       {/* Create Key */}
       <div className="crm-card p-5 space-y-4">
-        <form onSubmit={createKey} className="flex flex-wrap gap-2">
+        <form onSubmit={createKey} className="flex flex-wrap items-center gap-2">
           <input required className="crm-input flex-1 min-w-[200px]" placeholder="API key label (e.g. n8n Production Lead Flow)" value={newKeyName} onChange={(e) => setNewKeyName(e.target.value)} />
-          <button type="submit" className="crm-btn-primary"><KeyRound className="w-3.5 h-3.5" /> Generate API Key</button>
+          <button type="submit" className="crm-btn-primary shrink-0"><KeyRound className="w-3.5 h-3.5" /> Generate API Key</button>
         </form>
 
         {revealedKey && (
@@ -498,11 +501,23 @@ export const ContentManagementModule: React.FC = () => {
           className="lg:col-span-5 crm-card p-5 space-y-3 h-fit"
         >
           <h3 className="text-sm font-bold">New Content Draft</h3>
-          <input required className="crm-input text-xs" placeholder="Headline / Title *" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-          <select className="crm-input text-xs" value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value })}><option value="blog">Blog Article</option><option value="linkedin">LinkedIn Post</option><option value="x">X / Thread</option><option value="youtube">YouTube Script</option><option value="newsletter">Newsletter</option></select>
-          <input className="crm-input text-xs" placeholder="Short summary" value={form.summary} onChange={(e) => setForm({ ...form, summary: e.target.value })} />
-          <textarea rows={5} className="crm-input text-xs" placeholder="Draft content..." value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} />
-          <button type="submit" className="crm-btn-primary text-xs w-full">Save Draft</button>
+          <div className="min-w-0">
+            <label className="crm-label">Headline / Title *</label>
+            <input required className="crm-input crm-input-sm" placeholder="Headline / Title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+          </div>
+          <div className="min-w-0">
+            <label className="crm-label">Channel</label>
+            <select className="crm-input crm-input-sm" value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value })}><option value="blog">Blog Article</option><option value="linkedin">LinkedIn Post</option><option value="x">X / Thread</option><option value="youtube">YouTube Script</option><option value="newsletter">Newsletter</option></select>
+          </div>
+          <div className="min-w-0">
+            <label className="crm-label">Short Summary</label>
+            <input className="crm-input crm-input-sm" placeholder="One-line takeaway" value={form.summary} onChange={(e) => setForm({ ...form, summary: e.target.value })} />
+          </div>
+          <div className="min-w-0">
+            <label className="crm-label">Draft Content</label>
+            <textarea rows={5} className="crm-input crm-input-sm" placeholder="Draft content..." value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} />
+          </div>
+          <button type="submit" className="crm-btn-primary crm-btn-sm w-full">Save Draft</button>
         </form>
         <div className="lg:col-span-7 space-y-3">
           {drafts.length === 0 ? <div className="crm-card p-10 text-center text-xs text-[var(--ink-muted)]">No content drafts yet.</div> : drafts.map((d) => (
@@ -575,10 +590,19 @@ export const KnowledgeBaseModule: React.FC = () => {
           className="lg:col-span-4 crm-card p-5 space-y-3 h-fit"
         >
           <h3 className="text-sm font-bold flex items-center gap-1.5"><BookOpen className="w-4 h-4 text-[var(--accent)]" /> Add Entry</h3>
-          <select className="crm-input text-xs" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}><option value="bio">Bio</option><option value="skills">Skills</option><option value="services">Services</option><option value="projects">Projects</option><option value="faq">FAQ</option><option value="experience">Experience</option><option value="policy">Business Policy</option></select>
-          <input required className="crm-input text-xs" placeholder="Title *" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-          <textarea required rows={5} className="crm-input text-xs" placeholder="Grounded facts, pricing policies, or FAQs..." value={form.content} onChange={(e) => setForm({ ...form, content: e.target.value })} />
-          <button type="submit" className="crm-btn-primary text-xs w-full">Add Knowledge</button>
+          <div className="min-w-0">
+            <label className="crm-label">Category</label>
+            <select className="crm-input crm-input-sm" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}><option value="bio">Bio</option><option value="skills">Skills</option><option value="services">Services</option><option value="projects">Projects</option><option value="faq">FAQ</option><option value="experience">Experience</option><option value="policy">Business Policy</option></select>
+          </div>
+          <div className="min-w-0">
+            <label className="crm-label">Title *</label>
+            <input required className="crm-input crm-input-sm" placeholder="e.g. Standard Pricing Policy" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+          </div>
+          <div className="min-w-0">
+            <label className="crm-label">Content *</label>
+            <textarea required rows={5} className="crm-input crm-input-sm" placeholder="Grounded facts, pricing policies, or FAQs..." value={form.content} onChange={(e) => setForm({ ...form, content: e.target.value })} />
+          </div>
+          <button type="submit" className="crm-btn-primary crm-btn-sm w-full">Add Knowledge</button>
         </form>
         <div className="lg:col-span-8 space-y-3">
           {entries.length === 0 ? <div className="crm-card p-10 text-center text-xs text-[var(--ink-muted)]">No knowledge base entries yet.</div> : entries.map((k) => (

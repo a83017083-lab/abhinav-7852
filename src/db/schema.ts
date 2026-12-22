@@ -159,6 +159,9 @@ export const leads = pgTable(
       estimatedPriority?: string;
       suggestedNextAction?: string;
       impactScore?: number;
+      temperature?: 'hot' | 'warm' | 'cold';
+      scoringSource?: 'gemini_ai' | 'rule_based';
+      reasoning?: string;
       ready?: boolean;
       evaluatedAt?: string;
       reviewedByOwner?: boolean;

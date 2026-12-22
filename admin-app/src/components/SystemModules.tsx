@@ -64,7 +64,7 @@ export const SettingsModule: React.FC<{
     <div className="space-y-6">
       <div>
         <h2 className="text-2xl font-bold text-[var(--ink-primary)]">Settings, Themes & Security</h2>
-        <p className="text-sm text-[var(--ink-muted)]">Customize all 8 CRM themes, notification alerts, masked integrations, JSON backups, password changes, and recovery codes.</p>
+        <p className="text-sm text-[var(--ink-muted)]">Customize all 9 CRM themes (including Editorial Cinematic with video), notification alerts, masked integrations, JSON backups, password changes, and recovery codes.</p>
       </div>
 
       <ThemeCenter
@@ -187,18 +187,18 @@ export const ActivityLogsModule: React.FC = () => {
         </button>
       </div>
 
-      <div className="crm-card p-3.5 flex flex-wrap gap-2.5">
+      <div className="crm-card p-3.5 flex flex-wrap items-center gap-2.5">
         <div className="relative flex-1 min-w-[200px]">
-          <Search className="w-4 h-4 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
-            className="crm-input pl-9 py-1.5 text-xs"
+            className="crm-input crm-input-sm pl-9"
             placeholder="Search action, actor, detail..."
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && void load()}
           />
         </div>
-        <select className="crm-input w-auto py-1.5 text-xs" value={moduleFilter} onChange={(e) => setModuleFilter(e.target.value)}>
+        <select className="crm-input crm-input-sm w-auto min-w-[140px]" value={moduleFilter} onChange={(e) => setModuleFilter(e.target.value)}>
           <option value="all">All Modules</option>
           <option value="leads">Leads</option>
           <option value="clients">Clients</option>
@@ -210,7 +210,7 @@ export const ActivityLogsModule: React.FC = () => {
           <option value="n8n">n8n Webhooks</option>
           <option value="api">API Keys</option>
         </select>
-        <button type="button" onClick={() => void load()} className="crm-btn-primary py-1.5 text-xs">Search</button>
+        <button type="button" onClick={() => void load()} className="crm-btn-primary crm-btn-sm">Search</button>
       </div>
 
       <div className="crm-card overflow-x-auto">

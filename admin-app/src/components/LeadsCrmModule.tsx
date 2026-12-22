@@ -17,9 +17,12 @@ import { adminApiFetch, getApiBaseUrl } from '../api';
 import {
   LEAD_STAGES,
   formatShortDate,
+  getLeadTemperature,
+  leadTemperatureMeta,
   statusColorClass,
   type LeadNoteRecord,
   type LeadRecord,
+  type LeadTemperature,
 } from '../crmTypes';
 import { ColumnVisibilityMenu, SavedFilterBar, TablePagination } from './DataTableKit';
 
@@ -51,19 +54,25 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
+  const [temperatureFilter, setTemperatureFilter] = useState('all');
   const [sourceFilter, setSourceFilter] = useState('all');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'name' | 'priority'>('newest');
+  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'name' | 'priority' | 'score'>('newest');
   const [density, setDensity] = useState<'comfortable' | 'compact'>('comfortable');
   const [page, setPage] = useState(1);
   const pageSize = 15;
   const [visibleCols, setVisibleCols] = useState<Record<string, boolean>>({
+    phone: true,
     company: true,
-    stage: true,
-    priority: true,
+    service: true,
     source: true,
-    followup: true,
+    aiScore: true,
+    temperature: true,
+    stage: true,
+    action: true,
+    notes: false,
+    created: true,
   });
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkStatus, setBulkStatus] = useState('contacted');
@@ -133,13 +142,15 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
   const filteredLeads = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = leads.filter((l) => {
+      const temp = getLeadTemperature(l);
       if (statusFilter !== 'all' && l.status !== statusFilter) return false;
       if (priorityFilter !== 'all' && l.priority !== priorityFilter) return false;
+      if (temperatureFilter !== 'all' && temp !== temperatureFilter) return false;
       if (sourceFilter !== 'all' && l.source !== sourceFilter) return false;
       if (dateFrom && l.createdAt.slice(0, 10) < dateFrom) return false;
       if (dateTo && l.createdAt.slice(0, 10) > dateTo) return false;
       if (q) {
-        const hay = `${l.fullName} ${l.email} ${l.companyName} ${l.leadCode} ${l.requiredService} ${(l.tags || []).join(' ')}`.toLowerCase();
+        const hay = `${l.fullName} ${l.email} ${l.phone} ${l.companyName} ${l.leadCode} ${l.requiredService} ${temp} ${l.notes} ${l.aiQualification?.suggestedNextAction || ''} ${(l.tags || []).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -148,10 +159,11 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
     return [...list].sort((a, b) => {
       if (sortBy === 'name') return a.fullName.localeCompare(b.fullName);
       if (sortBy === 'priority') return (prioRank[a.priority] ?? 2) - (prioRank[b.priority] ?? 2);
+      if (sortBy === 'score') return (b.aiQualification?.impactScore ?? -1) - (a.aiQualification?.impactScore ?? -1);
       if (sortBy === 'oldest') return Date.parse(a.createdAt) - Date.parse(b.createdAt);
       return Date.parse(b.createdAt) - Date.parse(a.createdAt);
     });
-  }, [leads, search, statusFilter, priorityFilter, sourceFilter, dateFrom, dateTo, sortBy]);
+  }, [leads, search, statusFilter, priorityFilter, temperatureFilter, sourceFilter, dateFrom, dateTo, sortBy]);
 
   const paginatedLeads = useMemo(
     () => filteredLeads.slice((page - 1) * pageSize, page * pageSize),
@@ -177,6 +189,29 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
     } catch (err) {
       setLeads((curr) => curr.map((l) => (l.id === leadId ? prev : l)));
       setError(err instanceof Error ? err.message : 'Failed to move lead stage.');
+    }
+  };
+
+  const handleUpdateTemperature = async (lead: LeadRecord, nextTemp: LeadTemperature) => {
+    const nextQual = {
+      ...(lead.aiQualification || {}),
+      temperature: nextTemp,
+      reviewedByOwner: true,
+    };
+    setLeads((curr) => curr.map((l) => (l.id === lead.id ? { ...l, aiQualification: nextQual } : l)));
+    if (activeLead?.id === lead.id) setActiveLead({ ...lead, aiQualification: nextQual });
+    try {
+      const res = await adminApiFetch<{ lead: LeadRecord }>(`/api/v1/leads/${lead.id}`, {
+        method: 'PATCH',
+        body: { aiQualification: nextQual },
+      });
+      setLeads((curr) => curr.map((l) => (l.id === lead.id ? res.lead : l)));
+      if (activeLead?.id === lead.id) setActiveLead(res.lead);
+      flash(`Updated ${lead.fullName} to ${leadTemperatureMeta(nextTemp).label}.`);
+    } catch (err) {
+      setLeads((curr) => curr.map((l) => (l.id === lead.id ? lead : l)));
+      if (activeLead?.id === lead.id) setActiveLead(lead);
+      setError(err instanceof Error ? err.message : 'Failed to update lead temperature.');
     }
   };
 
@@ -413,39 +448,46 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
       <div className="crm-card p-3.5 space-y-2.5">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative flex-1 min-w-[200px]">
-            <Search className="w-4 h-4 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
               onChange={(e) => { setSearch(e.target.value); setPage(1); }}
               placeholder="Search name, email, company, service, tag, ID..."
-              className="crm-input pl-9 py-1.5 text-xs"
+              className="crm-input crm-input-sm pl-9"
             />
           </div>
-          <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }} className="crm-input w-auto py-1.5 text-xs">
+          <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }} className="crm-input crm-input-sm w-auto min-w-[128px]">
             <option value="all">All Stages</option>
             {LEAD_STAGES.map((s) => (
               <option key={s.id} value={s.id}>{s.label}</option>
             ))}
           </select>
-          <select value={priorityFilter} onChange={(e) => { setPriorityFilter(e.target.value); setPage(1); }} className="crm-input w-auto py-1.5 text-xs">
+          <select value={temperatureFilter} onChange={(e) => { setTemperatureFilter(e.target.value); setPage(1); }} className="crm-input crm-input-sm w-auto min-w-[132px]">
+            <option value="all">All Temps</option>
+            <option value="hot">Hot Lead</option>
+            <option value="warm">Warm Lead</option>
+            <option value="cold">Cold Lead</option>
+          </select>
+          <select value={priorityFilter} onChange={(e) => { setPriorityFilter(e.target.value); setPage(1); }} className="crm-input crm-input-sm w-auto min-w-[124px]">
             <option value="all">All Priorities</option>
             <option value="urgent">Urgent</option>
             <option value="high">High</option>
             <option value="medium">Medium</option>
             <option value="low">Low</option>
           </select>
-          <select value={sourceFilter} onChange={(e) => { setSourceFilter(e.target.value); setPage(1); }} className="crm-input w-auto py-1.5 text-xs">
+          <select value={sourceFilter} onChange={(e) => { setSourceFilter(e.target.value); setPage(1); }} className="crm-input crm-input-sm w-auto min-w-[124px]">
             <option value="all">All Sources</option>
             {availableSources.map((src) => (
               <option key={src} value={src}>{src.replace(/_/g, ' ')}</option>
             ))}
           </select>
-          <input type="date" value={dateFrom} onChange={(e) => { setDateFrom(e.target.value); setPage(1); }} className="crm-input w-auto py-1.5 text-xs" title="From date" />
-          <input type="date" value={dateTo} onChange={(e) => { setDateTo(e.target.value); setPage(1); }} className="crm-input w-auto py-1.5 text-xs" title="To date" />
-          <select value={sortBy} onChange={(e) => setSortBy(e.target.value as 'newest' | 'oldest' | 'name' | 'priority')} className="crm-input w-auto py-1.5 text-xs">
+          <input type="date" value={dateFrom} onChange={(e) => { setDateFrom(e.target.value); setPage(1); }} className="crm-input crm-input-sm w-auto min-w-[134px]" title="From date" />
+          <input type="date" value={dateTo} onChange={(e) => { setDateTo(e.target.value); setPage(1); }} className="crm-input crm-input-sm w-auto min-w-[134px]" title="To date" />
+          <select value={sortBy} onChange={(e) => setSortBy(e.target.value as 'newest' | 'oldest' | 'name' | 'priority' | 'score')} className="crm-input crm-input-sm w-auto min-w-[132px]">
             <option value="newest">Sort: Newest</option>
             <option value="oldest">Sort: Oldest</option>
+            <option value="score">Sort: AI Score</option>
             <option value="priority">Sort: Priority</option>
             <option value="name">Sort: Name</option>
           </select>
@@ -453,11 +495,16 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
             <>
               <ColumnVisibilityMenu
                 columns={[
-                  { key: 'company', label: 'Company / Service' },
-                  { key: 'stage', label: 'Stage' },
-                  { key: 'priority', label: 'Priority' },
-                  { key: 'source', label: 'Source' },
-                  { key: 'followup', label: 'Follow-Up' },
+                  { key: 'phone', label: 'Phone' },
+                  { key: 'company', label: 'Company' },
+                  { key: 'service', label: 'Service Interest' },
+                  { key: 'source', label: 'Lead Source' },
+                  { key: 'aiScore', label: 'AI Score' },
+                  { key: 'temperature', label: 'Temperature' },
+                  { key: 'stage', label: 'Status' },
+                  { key: 'action', label: 'Recommended Action' },
+                  { key: 'notes', label: 'Notes' },
+                  { key: 'created', label: 'Created Date' },
                 ]}
                 visible={visibleCols}
                 onToggle={(k) => setVisibleCols((prev) => ({ ...prev, [k]: prev[k] === false }))}
@@ -465,17 +512,17 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
               <button
                 type="button"
                 onClick={() => setDensity((d) => (d === 'compact' ? 'comfortable' : 'compact'))}
-                className="crm-btn-secondary py-1.5 px-2.5 text-xs"
+                className="crm-btn-secondary crm-btn-sm"
               >
                 {density === 'compact' ? 'Compact' : 'Normal'}
               </button>
             </>
           )}
-          <div className="flex rounded-lg border border-[var(--border-subtle)] p-0.5 bg-[var(--bg-page)]">
+          <div className="h-[2.125rem] inline-flex items-center rounded-lg border border-[var(--border-subtle)] p-0.5 bg-[var(--bg-page)]">
             <button
               type="button"
               onClick={() => setViewMode('kanban')}
-              className={`px-2.5 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
+              className={`h-full px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
                 viewMode === 'kanban' ? 'bg-[var(--bg-surface)] text-[var(--accent)] shadow-sm' : 'text-[var(--ink-muted)]'
               }`}
             >
@@ -484,7 +531,7 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
             <button
               type="button"
               onClick={() => setViewMode('list')}
-              className={`px-2.5 py-1 rounded-md text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
+              className={`h-full px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
                 viewMode === 'list' ? 'bg-[var(--bg-surface)] text-[var(--accent)] shadow-sm' : 'text-[var(--ink-muted)]'
               }`}
             >
@@ -494,11 +541,12 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
         </div>
         <SavedFilterBar
           moduleKey="leads"
-          currentValues={{ search, statusFilter, priorityFilter, sourceFilter, dateFrom, dateTo, sortBy }}
+          currentValues={{ search, statusFilter, priorityFilter, temperatureFilter, sourceFilter, dateFrom, dateTo, sortBy }}
           onApplyPreset={(vals) => {
             setSearch(vals.search || '');
             setStatusFilter(vals.statusFilter || 'all');
             setPriorityFilter(vals.priorityFilter || 'all');
+            setTemperatureFilter(vals.temperatureFilter || 'all');
             setSourceFilter(vals.sourceFilter || 'all');
             setDateFrom(vals.dateFrom || '');
             setDateTo(vals.dateTo || '');
@@ -509,6 +557,7 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
             setSearch('');
             setStatusFilter('all');
             setPriorityFilter('all');
+            setTemperatureFilter('all');
             setSourceFilter('all');
             setDateFrom('');
             setDateTo('');
@@ -525,15 +574,15 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
             {selectedIds.length} lead(s) selected
           </span>
           <div className="flex items-center gap-2">
-            <select value={bulkStatus} onChange={(e) => setBulkStatus(e.target.value)} className="crm-input w-auto py-1 text-xs">
+            <select value={bulkStatus} onChange={(e) => setBulkStatus(e.target.value)} className="crm-input crm-input-sm w-auto min-w-[140px]">
               {LEAD_STAGES.map((s) => (
                 <option key={s.id} value={s.id}>{s.label}</option>
               ))}
             </select>
-            <button type="button" onClick={() => void handleBulkUpdate()} className="crm-btn-primary py-1 text-xs">
+            <button type="button" onClick={() => void handleBulkUpdate()} className="crm-btn-primary crm-btn-sm">
               Update Stage
             </button>
-            <button type="button" onClick={() => setSelectedIds([])} className="crm-btn-secondary py-1 text-xs">
+            <button type="button" onClick={() => setSelectedIds([])} className="crm-btn-secondary crm-btn-sm">
               Clear
             </button>
           </div>
@@ -586,37 +635,53 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                         Drop lead here
                       </div>
                     ) : (
-                      items.map((lead) => (
-                        <div
-                          key={lead.id}
-                          draggable
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData('text/plain', lead.id);
-                            setDraggingId(lead.id);
-                          }}
-                          onClick={() => void openDetail(lead)}
-                          className="crm-card p-3 cursor-pointer hover:border-[var(--accent)] transition-colors space-y-2"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <p className="text-xs font-semibold text-[var(--ink-primary)] leading-snug">
-                              {lead.fullName}
+                      items.map((lead) => {
+                        const temp = getLeadTemperature(lead);
+                        const meta = leadTemperatureMeta(temp);
+                        const score = lead.aiQualification?.impactScore;
+                        return (
+                          <div
+                            key={lead.id}
+                            draggable
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData('text/plain', lead.id);
+                              setDraggingId(lead.id);
+                            }}
+                            onClick={() => void openDetail(lead)}
+                            className="crm-card p-3 cursor-pointer hover:border-[var(--accent)] transition-colors space-y-2"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="text-xs font-bold text-[var(--ink-primary)] leading-snug">
+                                {lead.fullName}
+                              </p>
+                              <span className={`font-mono text-[10px] uppercase font-bold inline-flex items-center gap-1 shrink-0 ${meta.textClass}`}>
+                                <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: meta.dotColor }} />
+                                {meta.shortLabel}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between text-[11px] gap-2">
+                              <span className="text-[var(--ink-secondary)] truncate">{lead.companyName || lead.email}</span>
+                              {typeof score === 'number' && (
+                                <span className="font-mono text-[10px] font-bold tabular-nums text-[var(--ink-primary)] shrink-0">
+                                  {score}/100
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-[var(--ink-muted)] truncate">
+                              {lead.requiredService || lead.email}
                             </p>
-                            <span className={`font-mono text-[10px] uppercase font-semibold ${statusColorClass(lead.priority)}`}>
-                              {lead.priority}
-                            </span>
+                            {lead.aiQualification?.suggestedNextAction && (
+                              <p className="text-[10px] text-[var(--accent)] font-medium line-clamp-1">
+                                Next: {lead.aiQualification.suggestedNextAction}
+                              </p>
+                            )}
+                            <div className="flex items-center justify-between pt-1.5 border-t border-[var(--border-subtle)] text-[10px] font-mono text-[var(--ink-muted)]">
+                              <span>{lead.leadCode}</span>
+                              <span>{formatShortDate(lead.createdAt)}</span>
+                            </div>
                           </div>
-                          {lead.companyName && (
-                            <p className="text-[11px] text-[var(--ink-secondary)]">{lead.companyName}</p>
-                          )}
-                          <p className="text-[11px] text-[var(--ink-muted)] truncate">
-                            {lead.requiredService || lead.email}
-                          </p>
-                          <div className="flex items-center justify-between pt-1.5 border-t border-[var(--border-subtle)] text-[10px] font-mono text-[var(--ink-muted)]">
-                            <span>{lead.leadCode}</span>
-                            <span>{formatShortDate(lead.createdAt)}</span>
-                          </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 </div>
@@ -644,17 +709,26 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                         }
                       />
                     </th>
-                    <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-semibold`}>Lead</th>
-                    {visibleCols.company !== false && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-semibold`}>Company / Service</th>}
-                    {visibleCols.stage !== false && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-semibold`}>Stage</th>}
-                    {visibleCols.priority !== false && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-semibold`}>Priority</th>}
-                    {visibleCols.source !== false && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-semibold`}>Source</th>}
-                    {visibleCols.followup !== false && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-semibold`}>Follow-Up</th>}
-                    <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-semibold text-right`}>Actions</th>
+                    <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-bold`}>Name / Email</th>
+                    {visibleCols.phone !== false && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-bold`}>Phone</th>}
+                    {visibleCols.company !== false && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-bold`}>Company</th>}
+                    {visibleCols.service !== false && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-bold`}>Service Interest</th>}
+                    {visibleCols.source !== false && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-bold`}>Source</th>}
+                    {visibleCols.aiScore !== false && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-bold`}>AI Score</th>}
+                    {visibleCols.temperature !== false && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-bold`}>Temp</th>}
+                    {visibleCols.stage !== false && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-bold`}>Status</th>}
+                    {visibleCols.action !== false && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-bold`}>Recommended Action</th>}
+                    {visibleCols.notes === true && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-bold`}>Notes</th>}
+                    {visibleCols.created !== false && <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-bold`}>Created</th>}
+                    <th className={`${density === 'compact' ? 'p-2' : 'p-3'} font-bold text-right`}>Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)]">
-                  {paginatedLeads.map((lead) => (
+                  {paginatedLeads.map((lead) => {
+                    const temp = getLeadTemperature(lead);
+                    const meta = leadTemperatureMeta(temp);
+                    const score = lead.aiQualification?.impactScore;
+                    return (
                     <tr key={lead.id} className="hover:bg-[var(--bg-page)]">
                       <td className={density === 'compact' ? 'p-2' : 'p-3'}>
                         <input
@@ -667,14 +741,39 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                           }
                         />
                       </td>
-                      <td className={`${density === 'compact' ? 'p-2' : 'p-3'} cursor-pointer`} onClick={() => void openDetail(lead)}>
-                        <p className="font-semibold text-[var(--ink-primary)]">{lead.fullName}</p>
+                      <td className={`${density === 'compact' ? 'p-2' : 'p-3'} cursor-pointer whitespace-nowrap`} onClick={() => void openDetail(lead)}>
+                        <p className="font-bold text-[var(--ink-primary)]">{lead.fullName}</p>
                         <p className="text-[11px] text-[var(--ink-muted)]">{lead.email}</p>
                       </td>
+                      {visibleCols.phone !== false && (
+                        <td className={`${density === 'compact' ? 'p-2' : 'p-3'} font-mono text-[11px] whitespace-nowrap text-[var(--ink-secondary)]`}>
+                          {lead.phone || '—'}
+                        </td>
+                      )}
                       {visibleCols.company !== false && (
-                        <td className={density === 'compact' ? 'p-2' : 'p-3'}>
-                          <p className="text-[var(--ink-secondary)]">{lead.companyName || '—'}</p>
-                          <p className="text-[11px] text-[var(--ink-muted)]">{lead.requiredService || ''}</p>
+                        <td className={`${density === 'compact' ? 'p-2' : 'p-3'} text-[var(--ink-secondary)]`}>
+                          {lead.companyName || '—'}
+                        </td>
+                      )}
+                      {visibleCols.service !== false && (
+                        <td className={`${density === 'compact' ? 'p-2' : 'p-3'} text-[var(--ink-secondary)] max-w-[180px] truncate`}>
+                          {lead.requiredService || '—'}
+                        </td>
+                      )}
+                      {visibleCols.source !== false && (
+                        <td className={`${density === 'compact' ? 'p-2' : 'p-3'} text-[var(--ink-muted)] whitespace-nowrap`}>{lead.source.replace(/_/g, ' ')}</td>
+                      )}
+                      {visibleCols.aiScore !== false && (
+                        <td className={`${density === 'compact' ? 'p-2' : 'p-3'} font-mono font-bold tabular-nums text-[var(--ink-primary)] whitespace-nowrap`}>
+                          {typeof score === 'number' ? `${score}/100` : '—'}
+                        </td>
+                      )}
+                      {visibleCols.temperature !== false && (
+                        <td className={`${density === 'compact' ? 'p-2' : 'p-3'} whitespace-nowrap`}>
+                          <span className={`inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase ${meta.textClass}`}>
+                            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: meta.dotColor }} />
+                            {meta.label}
+                          </span>
                         </td>
                       )}
                       {visibleCols.stage !== false && (
@@ -682,7 +781,7 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                           <select
                             value={lead.status}
                             onChange={(e) => void handleMoveStage(lead.id, e.target.value)}
-                            className="crm-input w-auto py-1 text-[11px]"
+                            className="crm-input crm-input-sm w-auto min-w-[122px]"
                           >
                             {LEAD_STAGES.map((s) => (
                               <option key={s.id} value={s.id}>{s.label}</option>
@@ -690,37 +789,40 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                           </select>
                         </td>
                       )}
-                      {visibleCols.priority !== false && (
-                        <td className={`${density === 'compact' ? 'p-2' : 'p-3'} font-mono font-semibold uppercase text-[10px] ${statusColorClass(lead.priority)}`}>
-                          {lead.priority}
+                      {visibleCols.action !== false && (
+                        <td className={`${density === 'compact' ? 'p-2' : 'p-3'} text-[11px] text-[var(--ink-secondary)] max-w-[200px] truncate`} title={lead.aiQualification?.suggestedNextAction || ''}>
+                          {lead.aiQualification?.suggestedNextAction || '—'}
                         </td>
                       )}
-                      {visibleCols.source !== false && (
-                        <td className={`${density === 'compact' ? 'p-2' : 'p-3'} text-[var(--ink-muted)]`}>{lead.source.replace(/_/g, ' ')}</td>
+                      {visibleCols.notes === true && (
+                        <td className={`${density === 'compact' ? 'p-2' : 'p-3'} text-[11px] text-[var(--ink-muted)] max-w-[180px] truncate`} title={lead.notes || ''}>
+                          {lead.notes || '—'}
+                        </td>
                       )}
-                      {visibleCols.followup !== false && (
-                        <td className={`${density === 'compact' ? 'p-2' : 'p-3'} font-mono text-[11px] tabular-nums text-[var(--ink-muted)]`}>
-                          {formatShortDate(lead.nextFollowUpAt)}
+                      {visibleCols.created !== false && (
+                        <td className={`${density === 'compact' ? 'p-2' : 'p-3'} font-mono text-[11px] tabular-nums whitespace-nowrap text-[var(--ink-muted)]`}>
+                          {formatShortDate(lead.createdAt)}
                         </td>
                       )}
                       <td className={`${density === 'compact' ? 'p-2' : 'p-3'} text-right whitespace-nowrap`}>
                         <button
                           type="button"
                           onClick={() => openEditLead(lead)}
-                          className="text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--accent)] mr-2.5 cursor-pointer"
+                          className="text-xs font-semibold text-[var(--ink-secondary)] hover:text-[var(--accent)] mr-2.5 cursor-pointer"
                         >
                           Edit
                         </button>
                         <button
                           type="button"
                           onClick={() => void openDetail(lead)}
-                          className="text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                          className="text-xs font-semibold text-[var(--accent)] hover:underline cursor-pointer"
                         >
                           Open
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
               <TablePagination
@@ -747,40 +849,40 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-end">
+              <div className="min-w-0">
                 <label className="crm-label">Full Name *</label>
                 <input required className="crm-input" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="crm-label">Email *</label>
                 <input required type="email" className="crm-input" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="crm-label">Phone</label>
                 <input className="crm-input" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="crm-label">Company</label>
                 <input className="crm-input" value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="crm-label">Website</label>
                 <input className="crm-input" placeholder="https://" value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="crm-label">Industry</label>
                 <input className="crm-input" value={form.industry} onChange={(e) => setForm({ ...form, industry: e.target.value })} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="crm-label">Required Service</label>
                 <input className="crm-input" placeholder="e.g. n8n Automation, AI Agent" value={form.requiredService} onChange={(e) => setForm({ ...form, requiredService: e.target.value })} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="crm-label">Budget Range</label>
                 <input className="crm-input" placeholder="e.g. ₹50k – ₹1L" value={form.budgetRange} onChange={(e) => setForm({ ...form, budgetRange: e.target.value })} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="crm-label">Stage</label>
                 <select className="crm-input" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
                   {LEAD_STAGES.map((s) => (
@@ -788,7 +890,7 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                   ))}
                 </select>
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="crm-label">Priority</label>
                 <select className="crm-input" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value as LeadRecord['priority'] })}>
                   <option value="low">Low</option>
@@ -797,23 +899,23 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                   <option value="urgent">Urgent</option>
                 </select>
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="crm-label">Source</label>
                 <input className="crm-input" value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="crm-label">Next Follow-Up</label>
                 <input type="date" className="crm-input" value={form.nextFollowUpAt} onChange={(e) => setForm({ ...form, nextFollowUpAt: e.target.value })} />
               </div>
-              <div className="sm:col-span-2">
+              <div className="sm:col-span-2 min-w-0">
                 <label className="crm-label">Tags (comma separated)</label>
                 <input className="crm-input" placeholder="whatsapp, n8n, hot" value={form.tags} onChange={(e) => setForm({ ...form, tags: e.target.value })} />
               </div>
-              <div className="sm:col-span-2">
+              <div className="sm:col-span-2 min-w-0">
                 <label className="crm-label">Project Description</label>
                 <textarea rows={3} className="crm-input" value={form.projectDescription} onChange={(e) => setForm({ ...form, projectDescription: e.target.value })} />
               </div>
-              <div className="sm:col-span-2">
+              <div className="sm:col-span-2 min-w-0">
                 <label className="crm-label">Private Notes</label>
                 <textarea rows={2} className="crm-input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
               </div>
@@ -938,39 +1040,93 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                 )}
               </div>
 
-              {/* Pipeline & Key Details */}
-              <div className="grid grid-cols-2 gap-3 text-xs border-y border-[var(--border-subtle)] py-4">
-                <div>
-                  <span className="crm-label">Stage</span>
+              {/* All 12 CRM Lead Fields */}
+              <div className="grid grid-cols-2 gap-3.5 text-xs border-y border-[var(--border-subtle)] py-4 items-end">
+                <div className="min-w-0">
+                  <span className="crm-label">1. Name</span>
+                  <p className="text-[var(--ink-primary)] font-bold">{activeLead.fullName}</p>
+                </div>
+                <div className="min-w-0">
+                  <span className="crm-label">2. Email</span>
+                  <p className="text-[var(--ink-primary)] truncate">{activeLead.email}</p>
+                </div>
+                <div className="min-w-0">
+                  <span className="crm-label">3. Phone</span>
+                  <p className="text-[var(--ink-primary)] font-mono">{activeLead.phone || '—'}</p>
+                </div>
+                <div className="min-w-0">
+                  <span className="crm-label">4. Company</span>
+                  <p className="text-[var(--ink-primary)] font-medium">{activeLead.companyName || '—'}</p>
+                </div>
+                <div className="min-w-0">
+                  <span className="crm-label">5. Service Interest</span>
+                  <p className="text-[var(--ink-primary)] font-medium">{activeLead.requiredService || '—'}</p>
+                </div>
+                <div className="min-w-0">
+                  <span className="crm-label">6. Lead Source</span>
+                  <p className="text-[var(--ink-primary)]">{activeLead.source.replace(/_/g, ' ')}</p>
+                </div>
+                <div className="min-w-0">
+                  <span className="crm-label">7. AI Score</span>
+                  <p className="text-[var(--ink-primary)] font-mono font-bold tabular-nums">
+                    {typeof activeLead.aiQualification?.impactScore === 'number'
+                      ? `${activeLead.aiQualification.impactScore}/100`
+                      : '—'}
+                    {activeLead.aiQualification?.scoringSource && (
+                      <span className="text-[10px] font-normal text-[var(--ink-muted)] ml-1.5">
+                        ({activeLead.aiQualification.scoringSource === 'gemini_ai' ? 'Gemini AI' : 'Intake Rule'})
+                      </span>
+                    )}
+                  </p>
+                </div>
+                <div className="min-w-0">
+                  <span className="crm-label">8. Lead Temperature</span>
+                  <select
+                    value={getLeadTemperature(activeLead)}
+                    onChange={(e) => void handleUpdateTemperature(activeLead, e.target.value as LeadTemperature)}
+                    className={`crm-input crm-input-sm font-bold ${leadTemperatureMeta(getLeadTemperature(activeLead)).textClass}`}
+                  >
+                    <option value="hot">Hot Lead</option>
+                    <option value="warm">Warm Lead</option>
+                    <option value="cold">Cold Lead</option>
+                  </select>
+                </div>
+                <div className="min-w-0">
+                  <span className="crm-label">9. Status</span>
                   <select
                     value={activeLead.status}
                     onChange={(e) => void handleMoveStage(activeLead.id, e.target.value)}
-                    className="crm-input py-1.5 text-xs"
+                    className="crm-input crm-input-sm"
                   >
                     {LEAD_STAGES.map((s) => (
                       <option key={s.id} value={s.id}>{s.label}</option>
                     ))}
                   </select>
                 </div>
-                <div>
-                  <span className="crm-label">Priority</span>
-                  <p className={`font-mono font-semibold uppercase py-1.5 ${statusColorClass(activeLead.priority)}`}>
-                    {activeLead.priority}
+                <div className="min-w-0">
+                  <span className="crm-label">Priority / Budget</span>
+                  <p className="text-[var(--ink-primary)]">
+                    <span className={`font-mono font-bold uppercase ${statusColorClass(activeLead.priority)}`}>{activeLead.priority}</span>
+                    {activeLead.budgetRange ? ` · ${activeLead.budgetRange}` : ''}
                   </p>
                 </div>
-                <div>
-                  <span className="crm-label">Required Service</span>
-                  <p className="text-[var(--ink-primary)] font-medium">{activeLead.requiredService || '—'}</p>
+                <div className="col-span-2 min-w-0">
+                  <span className="crm-label">10. Recommended Action</span>
+                  <p className="text-[var(--ink-primary)] font-medium rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-2">
+                    {activeLead.aiQualification?.suggestedNextAction || 'Run AI qualification or set next action.'}
+                  </p>
                 </div>
-                <div>
-                  <span className="crm-label">Budget</span>
-                  <p className="text-[var(--ink-primary)] font-medium">{activeLead.budgetRange || '—'}</p>
+                <div className="col-span-2 min-w-0">
+                  <span className="crm-label">11. Notes</span>
+                  <p className="text-[var(--ink-secondary)] whitespace-pre-wrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-2">
+                    {activeLead.notes || 'No notes saved yet.'}
+                  </p>
                 </div>
-                <div>
-                  <span className="crm-label">Phone</span>
-                  <p className="text-[var(--ink-primary)]">{activeLead.phone || '—'}</p>
+                <div className="min-w-0">
+                  <span className="crm-label">12. Created Date</span>
+                  <p className="text-[var(--ink-primary)] font-mono">{formatShortDate(activeLead.createdAt)}</p>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <span className="crm-label">Next Follow-Up</span>
                   <p className="text-[var(--ink-primary)] font-mono">{formatShortDate(activeLead.nextFollowUpAt)}</p>
                 </div>
@@ -1025,14 +1181,14 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
               {/* Add Note & Complete History */}
               <div className="space-y-3">
                 <h4 className="crm-label">Activity History & Notes</h4>
-                <form onSubmit={handleAddNote} className="flex gap-2">
+                <form onSubmit={handleAddNote} className="flex items-center gap-2">
                   <input
-                    className="crm-input text-xs flex-1"
+                    className="crm-input crm-input-sm flex-1"
                     value={newNote}
                     onChange={(e) => setNewNote(e.target.value)}
                     placeholder="Log a call summary, note, or next step..."
                   />
-                  <button type="submit" className="crm-btn-primary text-xs shrink-0">
+                  <button type="submit" className="crm-btn-primary crm-btn-sm shrink-0">
                     Add Note
                   </button>
                 </form>

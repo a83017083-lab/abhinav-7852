@@ -100,6 +100,9 @@ export interface LeadRecord {
     estimatedPriority?: string;
     suggestedNextAction?: string;
     impactScore?: number;
+    temperature?: 'hot' | 'warm' | 'cold';
+    scoringSource?: 'gemini_ai' | 'rule_based';
+    reasoning?: string;
     ready?: boolean;
     evaluatedAt?: string;
     reviewedByOwner?: boolean;
@@ -503,3 +506,55 @@ export function statusColorClass(status: string): string {
       return 'text-[var(--ink-secondary)]';
   }
 }
+
+export type LeadTemperature = 'hot' | 'warm' | 'cold';
+
+export function getLeadTemperature(lead: LeadRecord): LeadTemperature {
+  const explicit = lead.aiQualification?.temperature;
+  if (explicit === 'hot' || explicit === 'warm' || explicit === 'cold') return explicit;
+  const score = lead.aiQualification?.impactScore;
+  if (typeof score === 'number' && Number.isFinite(score)) {
+    if (score >= 75) return 'hot';
+    if (score >= 45) return 'warm';
+    return 'cold';
+  }
+  if (lead.priority === 'urgent' || lead.priority === 'high') return 'hot';
+  if (lead.priority === 'low') return 'cold';
+  return 'warm';
+}
+
+export function leadTemperatureMeta(temp: LeadTemperature): {
+  label: 'Hot Lead' | 'Warm Lead' | 'Cold Lead';
+  shortLabel: 'Hot' | 'Warm' | 'Cold';
+  textClass: string;
+  badgeClass: string;
+  dotColor: string;
+} {
+  switch (temp) {
+    case 'hot':
+      return {
+        label: 'Hot Lead',
+        shortLabel: 'Hot',
+        textClass: 'text-rose-700 dark:text-rose-400',
+        badgeClass: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800',
+        dotColor: '#DC2626',
+      };
+    case 'warm':
+      return {
+        label: 'Warm Lead',
+        shortLabel: 'Warm',
+        textClass: 'text-amber-700 dark:text-amber-400',
+        badgeClass: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800',
+        dotColor: '#D97706',
+      };
+    default:
+      return {
+        label: 'Cold Lead',
+        shortLabel: 'Cold',
+        textClass: 'text-sky-700 dark:text-sky-400',
+        badgeClass: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800',
+        dotColor: '#0284C7',
+      };
+  }
+}
+

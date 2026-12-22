@@ -691,6 +691,9 @@ export class CmsStore {
   addInquiry(input: {
     name: string;
     email: string;
+    phone?: string;
+    company?: string;
+    budget?: string;
     subject: string;
     message: string;
     aiTrack?: string;
@@ -698,10 +701,16 @@ export class CmsStore {
     aiReady?: boolean;
   }): AdminInquiry {
     const now = new Date().toISOString();
+    const cleanPhone = input.phone?.trim().slice(0, 32) || '';
+    const cleanCompany = input.company?.trim().slice(0, 120) || '';
+    const cleanBudget = input.budget?.trim().slice(0, 80) || '';
     const record: AdminInquiry = {
       id: `inq_${crypto.randomBytes(6).toString('hex')}`,
       name: input.name.trim().slice(0, 100),
       email: input.email.trim().slice(0, 160),
+      ...(cleanPhone ? { phone: cleanPhone } : {}),
+      ...(cleanCompany ? { company: cleanCompany } : {}),
+      ...(cleanBudget ? { budget: cleanBudget } : {}),
       subject: input.subject.trim().slice(0, 140),
       message: input.message.trim().slice(0, 2000),
       status: 'new',

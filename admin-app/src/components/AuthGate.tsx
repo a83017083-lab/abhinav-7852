@@ -23,10 +23,13 @@ import {
   saveConnectionSettings,
   type StoredAdminSession,
 } from '../api';
+import { EDITORIAL_FALLBACK_BG, EDITORIAL_VIDEO_URL } from '../theme';
 import type { BackendHealthStatus } from '../types';
 
 interface AuthGateProps {
   isDark: boolean;
+  isEditorial?: boolean;
+  videoBackdrop?: boolean;
   onToggleTheme: () => void;
   onAuthenticated: (session: StoredAdminSession, freshRecoveryCodes?: string[]) => void;
 }
@@ -41,6 +44,8 @@ interface AuthStatusResponse {
 
 export const AuthGate: React.FC<AuthGateProps> = ({
   isDark,
+  isEditorial = false,
+  videoBackdrop = false,
   onToggleTheme,
   onAuthenticated,
 }) => {
@@ -207,20 +212,54 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   };
 
   return (
-    <div className="min-h-screen editorial-aura flex flex-col justify-between px-4 sm:px-6 py-6 sm:py-10">
-      <div className="max-w-5xl w-full mx-auto flex flex-wrap items-center justify-between gap-3">
+    <div
+      className="relative min-h-screen editorial-aura flex flex-col justify-between px-4 sm:px-6 py-6 sm:py-10 overflow-hidden"
+      style={isEditorial ? { backgroundColor: EDITORIAL_FALLBACK_BG } : undefined}
+    >
+      {isEditorial && videoBackdrop && (
+        <>
+          <video
+            className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+            src={EDITORIAL_VIDEO_URL}
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="auto"
+            aria-hidden="true"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(0, 0, 0, 0.20) 0%, rgba(0, 0, 0, 0.14) 100%), radial-gradient(75% 75% at 50% 50%, rgba(255, 255, 255, 0.84) 0%, rgba(244, 247, 250, 0.56) 62%, rgba(244, 247, 250, 0.34) 100%)',
+            }}
+          />
+        </>
+      )}
+
+      <div className="relative z-10 max-w-5xl w-full mx-auto flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-full border border-[var(--accent-gold)]/45 bg-[var(--accent-gold-bg)] flex items-center justify-center text-[var(--accent-gold)]">
-            <ShieldCheck className="w-4 h-4" />
-          </div>
-          <div>
-            <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--accent-gold)]">
-              Abhinav Studio Console
-            </p>
-            <p className="text-xs text-[var(--ink-muted)]">
-              Private CMS &amp; Operations Suite
-            </p>
-          </div>
+          {isEditorial ? (
+            <span className="editorial-brand text-[30px] leading-none text-[#0f172a]">
+              Abhinav<sup className="text-[13px] ml-0.5 align-super">®</sup>
+            </span>
+          ) : (
+            <>
+              <div className="w-8 h-8 rounded-full border border-[var(--accent-gold)]/45 bg-[var(--accent-gold-bg)] flex items-center justify-center text-[var(--accent-gold)]">
+                <ShieldCheck className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--accent-gold)]">
+                  Abhinav Studio Console
+                </p>
+                <p className="text-xs text-[var(--ink-muted)]">
+                  Private CMS &amp; Operations Suite
+                </p>
+              </div>
+            </>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -243,10 +282,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           <button
             type="button"
             onClick={() => void loadStatusAndHealth()}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[11px] font-mono ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[11px] font-mono backdrop-blur-sm ${
               health.reachable
-                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
-                : 'border-rose-500/40 bg-rose-500/10 text-rose-400'
+                ? isEditorial && videoBackdrop
+                  ? 'border-emerald-600/35 bg-white/85 text-emerald-700'
+                  : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
+                : isEditorial && videoBackdrop
+                  ? 'border-rose-600/35 bg-white/85 text-rose-700'
+                  : 'border-rose-500/40 bg-rose-500/10 text-rose-400'
             }`}
             title="Check shared backend API health"
           >
@@ -268,7 +311,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       </div>
 
       {showConnPanel && (
-        <div className="max-w-lg w-full mx-auto mt-5 rounded-3xl border border-[var(--accent-gold)]/40 bg-[var(--bg-surface)]/95 p-5 sm:p-6 shadow-xl space-y-4">
+        <div className="relative z-10 max-w-lg w-full mx-auto mt-5 rounded-3xl border border-[var(--accent-gold)]/40 bg-[var(--bg-surface)]/95 backdrop-blur-xl p-5 sm:p-6 shadow-xl space-y-4">
           <div className="flex items-start justify-between gap-2">
             <div>
               <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--accent-gold)]">
@@ -393,8 +436,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         </div>
       )}
 
-      <div className="max-w-lg w-full mx-auto my-8">
-        <div className="rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-xl p-6 sm:p-9 shadow-[0_28px_80px_rgba(0,0,0,0.45)]">
+      <div className={`relative z-10 max-w-lg w-full mx-auto my-8 ${isEditorial ? 'editorial-fade-rise editorial-delay-0' : ''}`}>
+        <div className={`rounded-3xl border border-[var(--border-subtle)] backdrop-blur-xl p-6 sm:p-9 ${isEditorial ? 'bg-white/90 shadow-[0_24px_64px_rgba(15,23,42,0.16)]' : 'bg-[var(--bg-surface)]/95 shadow-[0_28px_80px_rgba(0,0,0,0.45)]'}`}>
           <div className="flex items-center gap-2.5 mb-5">
             <div className="w-10 h-10 rounded-full border border-[var(--accent-gold)]/45 bg-[var(--accent-gold-bg)] flex items-center justify-center text-[var(--accent-gold)]">
               <ShieldCheck className="w-5 h-5" />
@@ -403,13 +446,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--accent-gold)]">
                 Username + Password · Recovery Reset
               </p>
-              <h1 className="font-serif-editorial text-2xl sm:text-3xl leading-tight text-[var(--ink-primary)]">
+              <h1 className={`font-serif-editorial leading-tight text-[var(--ink-primary)] ${isEditorial ? 'text-3xl sm:text-4xl tracking-[-0.03em]' : 'text-2xl sm:text-3xl'}`}>
                 {setupRequired
                   ? 'Initialize'
                   : authView === 'forgot'
                     ? 'Reset Password for'
                     : 'Sign in to'}{' '}
-                <span className="italic text-[var(--accent-gold)]">Studio Console.</span>
+                <span className={`${isEditorial ? 'not-italic' : 'italic'} text-[var(--accent-gold)]`}>Studio Console.</span>
               </h1>
             </div>
           </div>
@@ -707,8 +750,22 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         </div>
       </div>
 
-      <div className="max-w-5xl w-full mx-auto text-center font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--ink-muted)]">
-        Username + Password · Recovery Code Reset · Rate-Limited Lockout · Connected to Shared CMS Backend
+      <div
+        className={`relative z-10 max-w-5xl w-full mx-auto text-center font-mono text-[10px] uppercase tracking-[0.2em] ${
+          isEditorial && videoBackdrop
+            ? 'text-[#0f172a]'
+            : 'text-[var(--ink-muted)]'
+        }`}
+      >
+        <span
+          className={
+            isEditorial && videoBackdrop
+              ? 'inline-block px-4 py-1.5 rounded-full bg-white/78 backdrop-blur-sm border border-[#0f172a]/10'
+              : ''
+          }
+        >
+          Username + Password · Recovery Code Reset · Rate-Limited Lockout · Connected to Shared CMS Backend
+        </span>
       </div>
     </div>
   );

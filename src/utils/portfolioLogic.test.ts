@@ -42,13 +42,17 @@ test('validateContactForm rejects empty and invalid inputs with specific message
   const invalid = validateContactForm({
     name: 'A',
     email: 'not-an-email',
+    phone: '123',
+    company: '',
     subject: 'Hi',
+    budget: '',
     message: 'Too short',
   });
 
   assert.equal(invalid.valid, false);
   assert.ok(invalid.errors.name);
   assert.ok(invalid.errors.email);
+  assert.ok(invalid.errors.phone);
   assert.ok(invalid.errors.subject);
   assert.ok(invalid.errors.message);
 });
@@ -57,7 +61,10 @@ test('validateContactForm accepts valid input and buildMailtoHref formats query 
   const valid = validateContactForm({
     name: 'Priya Sharma',
     email: 'priya@example.com',
+    phone: '+91 98765 43210',
+    company: 'Acme Ventures',
     subject: 'AI Automation Collaboration',
+    budget: '₹35,000 – ₹75,000',
     message: 'We would like to discuss building an AI support workflow for our team.',
   });
 

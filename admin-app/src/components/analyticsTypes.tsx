@@ -152,9 +152,9 @@ export const DateRangeBar: React.FC<{
   rightExtra?: React.ReactNode;
 }> = ({ preset, from, to, onPresetChange, onCustomChange, onRefresh, loading, rightExtra }) => {
   return (
-    <div className="crm-card px-3 py-2 flex flex-wrap items-center justify-between gap-2 no-print">
-      <div className="flex flex-wrap items-center gap-1">
-        <Calendar className="w-3.5 h-3.5 text-[var(--ink-muted)] mr-1 hidden sm:inline" />
+    <div className={`crm-card px-3 py-2 flex items-center justify-between gap-2 no-print ${preset === 'custom' ? 'flex-wrap' : ''}`}>
+      <div className="flex items-center gap-1 overflow-x-auto min-w-0 flex-1">
+        <Calendar className="w-3.5 h-3.5 text-[var(--ink-muted)] mr-1 hidden sm:inline shrink-0" />
         {DATE_PRESET_OPTIONS.map((opt) => {
           const active = preset === opt.id;
           return (
@@ -163,7 +163,7 @@ export const DateRangeBar: React.FC<{
               type="button"
               onClick={() => onPresetChange(opt.id)}
               title={opt.label}
-              className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+              className={`crm-pressable px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
                 active
                   ? 'bg-[var(--accent)] text-white'
                   : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--ink-primary)]'
@@ -175,21 +175,21 @@ export const DateRangeBar: React.FC<{
         })}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex items-center gap-2 shrink-0">
         {preset === 'custom' && (
           <div className="flex items-center gap-1.5 text-[11px]">
             <input
               type="date"
               value={from}
               onChange={(e) => onCustomChange(e.target.value, to)}
-              className="crm-input py-1 px-2 text-[11px] w-auto"
+              className="crm-input crm-input-sm w-auto min-w-[132px]"
             />
             <span className="text-[var(--ink-muted)]">to</span>
             <input
               type="date"
               value={to}
               onChange={(e) => onCustomChange(from, e.target.value)}
-              className="crm-input py-1 px-2 text-[11px] w-auto"
+              className="crm-input crm-input-sm w-auto min-w-[132px]"
             />
           </div>
         )}
@@ -198,7 +198,7 @@ export const DateRangeBar: React.FC<{
           <button
             type="button"
             onClick={onRefresh}
-            className="crm-btn-secondary py-1 px-2.5 text-[11px]"
+            className="crm-btn-secondary crm-btn-sm"
             title="Refresh analytics"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />

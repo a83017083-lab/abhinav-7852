@@ -17,6 +17,8 @@ import {
   slugifyText,
 } from './crmHelpers.ts';
 import type { CmsStore } from './cmsStore.ts';
+import { scoreLeadIntake } from './leadScoring.ts';
+import { runLeadAutomationPipeline } from './leadPipeline.ts';
 
 export async function logCrmActivity(input: {
   actor: string;
@@ -191,26 +193,34 @@ export async function ensureNonDestructiveSeed(store: CmsStore): Promise<void> {
         .where(eq(leads.leadCode, leadCode))
         .limit(1);
       if (found.length === 0) {
+        const intakeQual = scoreLeadIntake({
+          fullName: inq.name,
+          email: inq.email,
+          phone: inq.phone || '',
+          companyName: inq.company || '',
+          budgetRange: inq.budget || '',
+          requiredService: inq.subject,
+          projectDescription: inq.message,
+          aiImpactScore: inq.aiImpactScore,
+          aiReady: inq.aiReady,
+          aiTrack: inq.aiTrack,
+        });
         await db
           .insert(leads)
           .values({
             leadCode,
             fullName: inq.name,
             email: inq.email,
+            phone: inq.phone || '',
+            companyName: inq.company || '',
             requiredService: inq.subject,
+            budgetRange: inq.budget || '',
             projectDescription: inq.message,
             source: 'portfolio_contact',
             status: inq.status === 'archived' ? 'lost' : inq.status === 'replied' ? 'contacted' : 'new',
-            priority: inq.aiImpactScore && inq.aiImpactScore >= 70 ? 'high' : 'medium',
-            notes: inq.notes || '',
-            aiQualification: inq.aiTrack
-              ? {
-                  category: inq.aiTrack,
-                  impactScore: inq.aiImpactScore,
-                  ready: inq.aiReady,
-                  reviewedByOwner: false,
-                }
-              : null,
+            priority: intakeQual.estimatedPriority,
+            notes: inq.notes || (inq.budget ? `Budget: ${inq.budget}\nRecommended Action: ${intakeQual.suggestedNextAction}` : `Recommended Action: ${intakeQual.suggestedNextAction}`),
+            aiQualification: intakeQual,
           })
           .onConflictDoNothing();
       }
@@ -225,6 +235,9 @@ export async function bridgePublicInquiryToLead(input: {
   inquiryId: string;
   name: string;
   email: string;
+  phone?: string;
+  company?: string;
+  budget?: string;
   subject: string;
   message: string;
   aiTrack?: string;
@@ -232,62 +245,30 @@ export async function bridgePublicInquiryToLead(input: {
   aiReady?: boolean;
 }): Promise<void> {
   try {
-    const leadCode = `INQ-${input.inquiryId.replace(/[^a-zA-Z0-9]/g, '').slice(-8).toUpperCase()}`;
-    const inserted = await db
-      .insert(leads)
-      .values({
-        leadCode,
-        fullName: input.name.slice(0, 120),
-        email: input.email.slice(0, 160),
-        requiredService: input.subject.slice(0, 120),
-        projectDescription: input.message.slice(0, 2000),
+    await runLeadAutomationPipeline(
+      {
+        inquiryId: input.inquiryId,
+        name: input.name,
+        email: input.email,
+        phone: input.phone,
+        company: input.company,
+        budget: input.budget,
+        subject: input.subject,
+        message: input.message,
         source: 'portfolio_contact',
-        priority: input.aiImpactScore && input.aiImpactScore >= 70 ? 'high' : 'medium',
-        status: 'new',
-        tags: input.aiTrack ? [input.aiTrack] : [],
-        aiQualification: input.aiTrack
-          ? {
-              category: input.aiTrack,
-              impactScore: input.aiImpactScore,
-              ready: input.aiReady,
-              evaluatedAt: new Date().toISOString(),
-              reviewedByOwner: false,
-            }
-          : null,
-      })
-      .onConflictDoNothing()
-      .returning();
-
-    if (inserted[0]) {
-      await db.insert(leadNotes).values({
-        leadId: inserted[0].id,
-        author: 'portfolio-form',
-        kind: 'note',
-        body: `Captured via public portfolio contact form: ${input.subject}`,
-      });
-      await createNotification({
-        kind: 'lead',
-        title: `New lead from ${input.name}`,
-        body: input.subject,
-        entityType: 'lead',
-        entityId: inserted[0].id,
-      });
-      await logCrmActivity({
-        actor: 'public_portfolio',
-        action: 'LEAD_CAPTURED',
-        module: 'leads',
-        targetType: 'lead',
-        targetId: inserted[0].id,
-        detail: `New inquiry from ${input.name} (${input.email}).`,
-      });
-      await dispatchTriggerWebhooks('lead.created', {
-        event: 'lead.created',
-        lead: inserted[0],
-        timestamp: new Date().toISOString(),
-      });
-    }
+        aiTrack: input.aiTrack,
+        aiImpactScore: input.aiImpactScore,
+        aiReady: input.aiReady,
+      },
+      {
+        actor: 'portfolio-form',
+        triggerSource: 'portfolio_contact',
+        useGeminiIfConfigured: true,
+        idempotencyKey: `inq_${input.inquiryId}`,
+      }
+    );
   } catch (err) {
-    console.error('Failed to bridge public inquiry into CRM leads table:', err);
+    console.error('Failed to bridge public inquiry through 16-step lead pipeline:', err);
   }
 }
 

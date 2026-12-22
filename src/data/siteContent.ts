@@ -161,6 +161,9 @@ export interface AdminInquiry {
   id: string;
   name: string;
   email: string;
+  phone?: string;
+  company?: string;
+  budget?: string;
   subject: string;
   message: string;
   status: AdminInquiryStatus;

@@ -30,9 +30,9 @@ import type {
 } from '../types';
 
 const inputCls =
-  'w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-2 text-sm text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-gold)]';
+  'crm-input rounded-xl bg-[var(--bg-page)] focus:border-[var(--accent-gold)]';
 const labelCls =
-  'block font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--ink-muted)] mb-1';
+  'crm-label font-mono text-[10px] tracking-[0.14em]';
 const cardCls =
   'rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-5';
 
@@ -160,7 +160,7 @@ export const ProfileAndHeroEditor: React.FC<{
         <h3 className="font-serif-editorial text-2xl text-[var(--ink-primary)] mb-4">
           Hero Identity & <span className="italic text-[var(--accent-gold)]">Copy.</span>
         </h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
           <div>
             <label className={labelCls}>Full Name</label>
             <input
@@ -245,7 +245,7 @@ export const ProfileAndHeroEditor: React.FC<{
               <button
                 type="button"
                 onClick={() => onPickMedia((url) => updateProfile({ portraitUrl: url }))}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--accent-gold)]/50 bg-[var(--accent-gold-bg)] px-3.5 py-2 text-xs font-medium text-[var(--accent-gold)] hover:opacity-90 shrink-0"
+                className="h-[2.375rem] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--accent-gold)]/50 bg-[var(--accent-gold-bg)] px-3.5 text-xs font-medium text-[var(--accent-gold)] hover:opacity-90 shrink-0 cursor-pointer"
               >
                 <ImageIcon className="w-3.5 h-3.5" /> Media Library
               </button>
@@ -309,7 +309,7 @@ export const ProfileAndHeroEditor: React.FC<{
         <h3 className="font-serif-editorial text-2xl text-[var(--ink-primary)] mb-4">
           Marquee Strips & <span className="italic text-[var(--accent-gold)]">Social Links.</span>
         </h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-5 items-end">
           <div>
             <label className={labelCls}>Top Marquee Items (comma-separated)</label>
             <input
@@ -401,7 +401,7 @@ export const ProfileAndHeroEditor: React.FC<{
                     socialLinks: draft.profile.socialLinks.filter((_, i) => i !== idx),
                   })
                 }
-                className="sm:col-span-1 inline-flex items-center justify-center p-2 rounded-xl border border-rose-500/30 text-rose-400 hover:bg-rose-500/10"
+                className="sm:col-span-1 h-[2.375rem] inline-flex items-center justify-center rounded-xl border border-rose-500/30 text-rose-400 hover:bg-rose-500/10 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -638,7 +638,7 @@ export const ProjectsEditor: React.FC<{
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
           <div className="md:col-span-6 relative">
             <Search className="w-4 h-4 text-[var(--ink-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -893,7 +893,7 @@ export const ProjectsEditor: React.FC<{
 
                 {/* Full Editor Fields */}
                 {isOpen && (
-                  <div className="mt-4 pt-4 border-t border-[var(--border-subtle)] grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="mt-4 pt-4 border-t border-[var(--border-subtle)] grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
                     <div>
                       <label className={labelCls}>Project Title</label>
                       <input
@@ -1106,7 +1106,7 @@ export const ProjectsEditor: React.FC<{
 
                     <div>
                       <label className={labelCls}>Preview Image (reuse from Media Library)</label>
-                      <div className="flex gap-2">
+                      <div className="flex items-center gap-2">
                         <input
                           className={`${inputCls} flex-1`}
                           placeholder="/api/media/..."
@@ -1124,7 +1124,7 @@ export const ProjectsEditor: React.FC<{
                               updateProjectById(project.id, { previewImage: url })
                             )
                           }
-                          className="inline-flex items-center gap-1 rounded-xl border border-[var(--accent-gold)]/50 bg-[var(--accent-gold-bg)] px-3 py-2 text-xs font-medium text-[var(--accent-gold)] shrink-0"
+                          className="h-[2.375rem] inline-flex items-center justify-center gap-1 rounded-xl border border-[var(--accent-gold)]/50 bg-[var(--accent-gold-bg)] px-3 text-xs font-medium text-[var(--accent-gold)] shrink-0 cursor-pointer"
                         >
                           <ImageIcon className="w-3.5 h-3.5" /> Pick
                         </button>
@@ -1218,7 +1218,7 @@ export const JourneyAndLearningEditor: React.FC<{
         <h3 className="font-serif-editorial text-2xl text-[var(--ink-primary)] mb-4">
           About Chapter <span className="italic text-[var(--accent-gold)]">Narrative.</span>
         </h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
           <div>
             <label className={labelCls}>Chapter Title</label>
             <input
@@ -1345,7 +1345,7 @@ export const JourneyAndLearningEditor: React.FC<{
           {draft.learningAreas.map((area, idx) => (
             <div
               key={area.id}
-              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3.5 grid grid-cols-1 md:grid-cols-2 gap-3"
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3.5 grid grid-cols-1 md:grid-cols-2 gap-3 items-end"
             >
               <div>
                 <label className={labelCls}>#{area.number} Title</label>
@@ -1425,7 +1425,7 @@ export const VenturesAndNowEditor: React.FC<{
         </div>
         {draft.startups.map((st, idx) => (
           <div key={st.id} className={cardCls}>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
               <div>
                 <label className={labelCls}>Venture Name</label>
                 <input
@@ -1583,7 +1583,7 @@ export const VenturesAndNowEditor: React.FC<{
                   </button>
                 </div>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
                 <div>
                   <label className={labelCls}>Title</label>
                   <input
@@ -1751,7 +1751,7 @@ export const VenturesAndNowEditor: React.FC<{
                   </button>
                 </div>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
                 <div>
                   <label className={labelCls}>Name</label>
                   <input
@@ -1892,7 +1892,7 @@ export const SkillsNotesSocialEditor: React.FC<{
       <div className="space-y-3">
         {draft.journalEntries.map((note, idx) => (
           <div key={note.id} className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3.5 space-y-2.5">
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 className={`${inputCls} flex-1 min-w-[200px]`}
                 value={note.title}
@@ -1928,7 +1928,7 @@ export const SkillsNotesSocialEditor: React.FC<{
                   next.splice(idx + 1, 0, copy);
                   onChange({ ...draft, journalEntries: next });
                 }}
-                className="p-2 rounded-xl border border-[var(--border-subtle)] text-[var(--ink-muted)] hover:text-[var(--accent-gold)]"
+                className="h-[2.375rem] w-[2.375rem] inline-flex items-center justify-center rounded-xl border border-[var(--border-subtle)] text-[var(--ink-muted)] hover:text-[var(--accent-gold)] cursor-pointer"
               >
                 <Copy className="w-3.5 h-3.5" />
               </button>
@@ -1941,7 +1941,7 @@ export const SkillsNotesSocialEditor: React.FC<{
                     journalEntries: draft.journalEntries.filter((_, i) => i !== idx),
                   })
                 }
-                className="p-2 rounded-xl border border-rose-500/30 text-rose-400 hover:bg-rose-500/10"
+                className="h-[2.375rem] w-[2.375rem] inline-flex items-center justify-center rounded-xl border border-rose-500/30 text-rose-400 hover:bg-rose-500/10 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -2089,7 +2089,7 @@ export const SectionsAndSeoEditor: React.FC<{
         <h3 className="font-serif-editorial text-2xl text-[var(--ink-primary)] mb-4">
           SEO Titles & <span className="italic text-[var(--accent-gold)]">Footer Copy.</span>
         </h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
           <div>
             <label className={labelCls}>Home Page Title</label>
             <input

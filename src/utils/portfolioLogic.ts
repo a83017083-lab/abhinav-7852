@@ -34,7 +34,10 @@ export function getLearningJourneyStats(areas: LearningJourneyArea[]): {
 export interface ContactFormValues {
   name: string;
   email: string;
+  phone: string;
+  company: string;
   subject: string;
+  budget: string;
   message: string;
 }
 
@@ -74,16 +77,20 @@ export function getRelatedProjectsBySkill(
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const PHONE_PATTERN = /^[+\d()\s.-]{7,24}$/;
 
 export function validateContactForm(values: ContactFormValues): ContactValidationResult {
   const errors: Partial<Record<keyof ContactFormValues, string>> = {};
   const trimmedName = values.name.trim();
   const trimmedEmail = values.email.trim();
+  const trimmedPhone = values.phone.trim();
+  const trimmedCompany = values.company.trim();
   const trimmedSubject = values.subject.trim();
+  const trimmedBudget = values.budget.trim();
   const trimmedMessage = values.message.trim();
 
   if (trimmedName.length < 2) {
-    errors.name = 'Please enter your name (at least 2 characters).';
+    errors.name = 'Please enter client name (at least 2 characters).';
   }
 
   if (!trimmedEmail) {
@@ -92,12 +99,27 @@ export function validateContactForm(values: ContactFormValues): ContactValidatio
     errors.email = 'Please enter a valid email address.';
   }
 
+  if (trimmedPhone) {
+    const digitCount = trimmedPhone.replace(/\D/g, '').length;
+    if (!PHONE_PATTERN.test(trimmedPhone) || digitCount < 7 || digitCount > 15) {
+      errors.phone = 'Please enter a valid phone number (7–15 digits).';
+    }
+  }
+
+  if (trimmedCompany.length > 120) {
+    errors.company = 'Company name must be under 120 characters.';
+  }
+
   if (trimmedSubject.length < 3) {
-    errors.subject = 'Please describe what you need (at least 3 characters).';
+    errors.subject = 'Please enter your service requirement (at least 3 characters).';
+  }
+
+  if (trimmedBudget.length > 80) {
+    errors.budget = 'Budget must be under 80 characters.';
   }
 
   if (trimmedMessage.length < 12) {
-    errors.message = 'Please share a bit more detail about your idea or inquiry (at least 12 characters).';
+    errors.message = 'Please share a bit more detail about your project or inquiry (at least 12 characters).';
   }
 
   return {

@@ -24,9 +24,9 @@ import type {
 } from '../types';
 
 const inputCls =
-  'w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3 py-2 text-sm text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-gold)]';
+  'crm-input rounded-xl bg-[var(--bg-page)] focus:border-[var(--accent-gold)]';
 const labelCls =
-  'block font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--ink-muted)] mb-1';
+  'crm-label font-mono text-[10px] tracking-[0.14em]';
 const cardCls =
   'rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-5';
 
@@ -129,14 +129,14 @@ export const InquiriesCrmPanel: React.FC<{
                     {inq.subject} · {new Date(inq.createdAt).toLocaleString()}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <select
                     disabled={busyId === inq.id}
                     value={inq.status}
                     onChange={(e) =>
                       void updateInquiry(inq.id, { status: e.target.value as AdminInquiryStatus })
                     }
-                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] px-2.5 py-1.5 text-xs text-[var(--ink-primary)]"
+                    className="crm-input crm-input-sm w-auto min-w-[116px] rounded-xl bg-[var(--bg-page)]"
                   >
                     <option value="new">New</option>
                     <option value="reviewed">Reviewed</option>
@@ -147,7 +147,7 @@ export const InquiriesCrmPanel: React.FC<{
                     type="button"
                     disabled={busyId === inq.id}
                     onClick={() => void deleteInquiry(inq.id)}
-                    className="p-2 rounded-xl border border-rose-500/30 text-rose-400 hover:bg-rose-500/10"
+                    className="h-[2.125rem] w-[2.125rem] inline-flex items-center justify-center rounded-xl border border-rose-500/30 text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -168,7 +168,7 @@ export const InquiriesCrmPanel: React.FC<{
                       void updateInquiry(inq.id, { notes: e.target.value });
                     }
                   }}
-                  className={`${inputCls} flex-1 text-xs`}
+                  className={`${inputCls} crm-input-sm flex-1`}
                 />
               </div>
             </div>
@@ -554,7 +554,7 @@ export const SecurityAndBackupsPanel: React.FC<{
             <label className={labelCls}>
               Regenerate Recovery Codes ({security.remainingRecoveryCodes} remaining)
             </label>
-            <div className="flex gap-2">
+            <div className="flex items-center gap-2">
               <input
                 type="password"
                 required
@@ -565,7 +565,7 @@ export const SecurityAndBackupsPanel: React.FC<{
               />
               <button
                 type="submit"
-                className="rounded-xl border border-[var(--border-strong)] px-4 py-2 text-xs text-[var(--ink-primary)] hover:border-[var(--accent-gold)] shrink-0"
+                className="h-[2.375rem] inline-flex items-center justify-center rounded-xl border border-[var(--border-strong)] px-4 text-xs text-[var(--ink-primary)] hover:border-[var(--accent-gold)] shrink-0 cursor-pointer"
               >
                 Regenerate
               </button>

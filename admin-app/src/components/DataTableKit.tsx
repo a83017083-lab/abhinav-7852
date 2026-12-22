@@ -82,19 +82,19 @@ export const SavedFilterBar: React.FC<{
         </span>
       ))}
       {naming ? (
-        <div className="inline-flex items-center gap-1">
+        <div className="inline-flex items-center gap-1.5">
           <input
             type="text"
             value={presetName}
             onChange={(e) => setPresetName(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && addPreset()}
             placeholder="Preset name..."
-            className="crm-input py-0.5 px-2 text-[11px] w-32"
+            className="crm-input crm-input-sm w-32"
           />
-          <button type="button" onClick={addPreset} className="crm-btn-primary py-0.5 px-2 text-[11px]">
+          <button type="button" onClick={addPreset} className="crm-btn-primary crm-btn-sm">
             Save
           </button>
-          <button type="button" onClick={() => setNaming(false)} className="text-[var(--ink-muted)] px-1 cursor-pointer">
+          <button type="button" onClick={() => setNaming(false)} className="crm-btn-secondary crm-btn-sm">
             Cancel
           </button>
         </div>
@@ -129,7 +129,7 @@ export const ColumnVisibilityMenu: React.FC<{
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="crm-btn-secondary py-1.5 px-2.5 text-xs"
+        className="crm-btn-secondary crm-btn-sm"
       >
         <Columns3 className="w-3.5 h-3.5" /> Columns
       </button>
@@ -173,7 +173,7 @@ export const TablePagination: React.FC<{
           type="button"
           disabled={page <= 1}
           onClick={() => onPageChange(page - 1)}
-          className="crm-btn-secondary py-1 px-2 text-xs"
+          className="crm-btn-secondary crm-btn-sm"
         >
           <ChevronLeft className="w-3.5 h-3.5" /> Prev
         </button>
@@ -184,7 +184,7 @@ export const TablePagination: React.FC<{
           type="button"
           disabled={page >= totalPages}
           onClick={() => onPageChange(page + 1)}
-          className="crm-btn-secondary py-1 px-2 text-xs"
+          className="crm-btn-secondary crm-btn-sm"
         >
           Next <ChevronRight className="w-3.5 h-3.5" />
         </button>

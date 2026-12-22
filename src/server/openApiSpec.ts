@@ -147,6 +147,63 @@ export function buildOpenApiSpec(baseUrl: string) {
         get: { summary: 'List API key metadata (never returns raw keys)', tags: ['API Keys'], responses: { '200': { description: 'API key metadata.' } } },
         post: { summary: 'Create a scoped API key (raw key shown ONCE)', tags: ['API Keys'], responses: { '201': { description: 'Created API key.' } } },
       },
+      '/api/v1/webhooks/lead-pipeline': {
+        post: {
+          summary: '16-step Lead Automation Pipeline webhook (Normalize -> Validate -> Dedupe -> PG Check -> Gemini AI -> Structured Parser -> Hot/Warm/Cold Switch -> Save -> CRM API -> Follow-up/Error Log -> Respond)',
+          tags: ['Webhooks', 'n8n'],
+          responses: {
+            '201': { description: 'Fresh lead qualified, saved, and routed with full 16-step trace.' },
+            '200': { description: 'Duplicate lead updated/logged cleanly or idempotent replay acknowledged.' },
+            '400': { description: 'Validation error returned at step 03.' },
+          },
+        },
+      },
+      '/api/v1/automation/lead-pipeline/blueprint': {
+        get: {
+          summary: 'Download import-ready n8n workflow JSON matching all 16 lead pipeline steps',
+          tags: ['n8n'],
+          responses: { '200': { description: 'n8n workflow JSON.' } },
+        },
+      },
+      '/api/v1/automation/lead-pipeline/runs': {
+        get: {
+          summary: 'List recent 16-step pipeline execution traces',
+          tags: ['n8n'],
+          responses: { '200': { description: 'Recent execution runs.' } },
+        },
+      },
+      '/api/v1/webhooks/leads/check': {
+        get: {
+          summary: 'Step 05 — Check if a lead already exists by email or phone (returns duplicate boolean + lead)',
+          tags: ['Webhooks', 'n8n'],
+          parameters: [
+            { name: 'email', in: 'query', schema: { type: 'string' } },
+            { name: 'phone', in: 'query', schema: { type: 'string' } },
+          ],
+          responses: { '200': { description: 'Duplicate check result.' } },
+        },
+      },
+      '/api/v1/webhooks/leads/{id}': {
+        patch: {
+          summary: 'Update lead status, priority, notes, or AI score/temperature via n8n HTTP Request node',
+          tags: ['Webhooks', 'n8n'],
+          responses: { '200': { description: 'Updated lead.' } },
+        },
+      },
+      '/api/v1/webhooks/leads/{id}/notes': {
+        post: {
+          summary: 'Step 06b — Append repeat inquiry or automation note to an existing lead',
+          tags: ['Webhooks', 'n8n'],
+          responses: { '201': { description: 'Note created.' } },
+        },
+      },
+      '/api/v1/webhooks/tasks': {
+        post: {
+          summary: 'Step 14 — Create a follow-up task linked to a lead from n8n',
+          tags: ['Webhooks', 'n8n'],
+          responses: { '201': { description: 'Follow-up task created.' } },
+        },
+      },
       '/api/v1/webhooks/leads': {
         post: {
           summary: 'Inbound n8n webhook: capture or update a lead (supports X-Idempotency-Key & X-Webhook-Signature)',

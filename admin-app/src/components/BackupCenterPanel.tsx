@@ -130,7 +130,7 @@ export const BackupCenterPanel: React.FC = () => {
 
       {loading && !data ? (
         <p className="text-xs text-[var(--ink-muted)] py-4">Loading backup archives...</p>
-      ) : !data || data.versions.length === 0 ? (
+      ) : !data || !Array.isArray(data.versions) || data.versions.length === 0 ? (
         <p className="text-xs text-[var(--ink-muted)] py-6 text-center border border-dashed border-[var(--border-subtle)] rounded-lg">
           No versioned backup packages found yet in <code>backups/</code>.
         </p>
