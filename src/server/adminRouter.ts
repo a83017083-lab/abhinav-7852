@@ -21,15 +21,24 @@ import {
   normalizePublishState,
 } from './cmsHelpers.ts';
 import { CmsStore, type StoredAdminAuth } from './cmsStore.ts';
+import { eq, and, sql } from 'drizzle-orm';
+import { db } from '../db/index.ts';
+import { adminUsers } from '../db/schema.ts';
+import { getAllowedModules, normalizeCrmRole, type CrmRole } from './rbac.ts';
 import { bridgePublicInquiryToLead } from './crmService.ts';
 import type { AdminInquiryStatus, SiteContent } from '../data/siteContent.ts';
 
+export interface AdminSessionUser {
+  username: string;
+  jti: string;
+  exp: number;
+  role: CrmRole;
+  displayName: string;
+  userId?: string;
+}
+
 interface AuthenticatedRequest extends Request {
-  adminUser?: {
-    username: string;
-    jti: string;
-    exp: number;
-  };
+  adminUser?: AdminSessionUser;
 }
 
 const DUMMY_PASSWORD_HASH = hashPassword(crypto.randomBytes(24).toString('hex'));
@@ -104,7 +113,7 @@ export function createAdminAndCmsRouter(): Router {
 export function createAdminAndCmsBundle(): {
   router: Router;
   store: CmsStore;
-  verifySessionToken: (req: Request) => { username: string; jti: string; exp: number } | null;
+  verifySessionToken: (req: Request) => AdminSessionUser | null;
 } {
   const router = Router();
   const store = new CmsStore();
@@ -215,8 +224,21 @@ export function createAdminAndCmsBundle(): {
       username: payload.sub,
       jti: payload.jti,
       exp: payload.exp,
+      role: normalizeCrmRole(payload.meta?.role),
+      displayName: payload.meta?.displayName || payload.sub,
+      userId: payload.meta?.userId || undefined,
     };
     next();
+  };
+
+  const requireOwnerOnly = (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    requireAdminAuth(req, res, () => {
+      if (req.adminUser?.role !== 'owner') {
+        res.status(403).json({ error: 'Only the Owner account can perform this action.' });
+        return;
+      }
+      next();
+    });
   };
 
   // =========================================================================
@@ -348,10 +370,15 @@ export function createAdminAndCmsBundle(): {
   });
 
   router.get('/api/admin/auth/me', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+    const role = req.adminUser?.role ?? 'owner';
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       authenticated: true,
       username: req.adminUser?.username ?? '',
+      role,
+      displayName: req.adminUser?.displayName ?? req.adminUser?.username ?? '',
+      userId: req.adminUser?.userId ?? null,
+      allowedModules: getAllowedModules(role),
       expiresAt: (req.adminUser?.exp ?? 0) * 1000,
     });
   });
@@ -405,7 +432,11 @@ export function createAdminAndCmsBundle(): {
     });
 
     const { token, payload } = signToken(
-      { sub: record.username, purpose: 'admin_session' },
+      {
+        sub: record.username,
+        purpose: 'admin_session',
+        meta: { role: 'owner', displayName: 'Abhinav Kumar' },
+      },
       sessionSecret,
       SESSION_TTL_SECONDS
     );
@@ -414,13 +445,16 @@ export function createAdminAndCmsBundle(): {
     res.status(201).json({
       token,
       username: record.username,
+      role: 'owner',
+      displayName: 'Abhinav Kumar',
+      allowedModules: getAllowedModules('owner'),
       expiresAt: payload.exp * 1000,
       recoveryCodes,
       completed: true,
     });
   });
 
-  router.post('/api/admin/auth/login', (req, res) => {
+  router.post('/api/admin/auth/login', async (req, res) => {
     const active = getActiveAuth();
     if (!active) {
       res.status(409).json({ error: 'Admin Vault is not set up yet.', setupRequired: true });
@@ -450,53 +484,112 @@ export function createAdminAndCmsBundle(): {
       return;
     }
 
+    // 1. Check primary Owner account (env or vault)
     const userMatch = timingSafeStringEqual(username.toLowerCase(), active.username.toLowerCase());
     const passMatch = verifyPassword(password, userMatch ? active.passwordHash : DUMMY_PASSWORD_HASH);
 
-    if (!userMatch || !passMatch) {
-      authLimiter.recordFailure(ip);
-      const afterCheck = authLimiter.check(ip);
+    if (userMatch && passMatch) {
+      authLimiter.reset(ip);
+      const { token, payload } = signToken(
+        {
+          sub: active.username,
+          purpose: 'admin_session',
+          meta: { role: 'owner', displayName: 'Abhinav Kumar' },
+        },
+        sessionSecret,
+        SESSION_TTL_SECONDS
+      );
+
       store.recordSignIn({
-        username: username || 'unknown',
+        username: active.username,
         ip,
         userAgent: ua,
-        outcome: afterCheck.allowed ? 'failed_credentials' : 'locked_out',
-        method: 'Password',
+        outcome: 'success',
+        method: 'Username + Password (Owner)',
       });
-      store.logAudit(username || 'unknown', 'LOGIN_FAILED', 'Auth', `Rejected credentials from ${ip}`);
-      res.status(afterCheck.allowed ? 401 : 429).json({
-        error: afterCheck.allowed
-          ? 'Invalid username or password.'
-          : `Too many failed attempts. Locked for ${Math.ceil(afterCheck.retryAfterSec / 60)} minute(s).`,
-        lockedOut: !afterCheck.allowed,
-        retryAfterSec: afterCheck.retryAfterSec,
+      store.logAudit(active.username, 'LOGIN_SUCCESS', 'Auth', 'Signed in as Owner.');
+
+      setSessionCookie(req, res, token);
+      res.json({
+        requires2FA: false,
+        token,
+        username: active.username,
+        role: 'owner',
+        displayName: 'Abhinav Kumar',
+        allowedModules: getAllowedModules('owner'),
+        expiresAt: payload.exp * 1000,
+        remainingRecoveryCodes: active.recoveryCodeHashes.length,
       });
       return;
     }
 
-    authLimiter.reset(ip);
-    const { token, payload } = signToken(
-      { sub: active.username, purpose: 'admin_session' },
-      sessionSecret,
-      SESSION_TTL_SECONDS
-    );
+    // 2. Check role-scoped team accounts stored in PostgreSQL admin_users
+    if (username.length >= 2) {
+      try {
+        const [teamUser] = await db
+          .select()
+          .from(adminUsers)
+          .where(and(sql`lower(${adminUsers.username}) = ${username.toLowerCase()}`, eq(adminUsers.isActive, true)))
+          .limit(1);
 
+        if (teamUser && verifyPassword(password, teamUser.passwordHash)) {
+          const role = normalizeCrmRole(teamUser.role);
+          const displayName = teamUser.displayName || teamUser.username;
+          authLimiter.reset(ip);
+          const { token, payload } = signToken(
+            {
+              sub: teamUser.username,
+              purpose: 'admin_session',
+              meta: { role, displayName, userId: teamUser.id },
+            },
+            sessionSecret,
+            SESSION_TTL_SECONDS
+          );
+
+          store.recordSignIn({
+            username: teamUser.username,
+            ip,
+            userAgent: ua,
+            outcome: 'success',
+            method: `Username + Password (${role})`,
+          });
+          store.logAudit(teamUser.username, 'LOGIN_SUCCESS', 'Auth', `Signed in with role "${role}".`);
+
+          setSessionCookie(req, res, token);
+          res.json({
+            requires2FA: false,
+            token,
+            username: teamUser.username,
+            role,
+            displayName,
+            userId: teamUser.id,
+            allowedModules: getAllowedModules(role),
+            expiresAt: payload.exp * 1000,
+            remainingRecoveryCodes: 0,
+          });
+          return;
+        }
+      } catch (err) {
+        console.error('Team account lookup failed during login:', err);
+      }
+    }
+
+    authLimiter.recordFailure(ip);
+    const afterCheck = authLimiter.check(ip);
     store.recordSignIn({
-      username: active.username,
+      username: username || 'unknown',
       ip,
       userAgent: ua,
-      outcome: 'success',
-      method: 'Username + Password',
+      outcome: afterCheck.allowed ? 'failed_credentials' : 'locked_out',
+      method: 'Password',
     });
-    store.logAudit(active.username, 'LOGIN_SUCCESS', 'Auth', 'Signed in via Username + Password.');
-
-    setSessionCookie(req, res, token);
-    res.json({
-      requires2FA: false,
-      token,
-      username: active.username,
-      expiresAt: payload.exp * 1000,
-      remainingRecoveryCodes: active.recoveryCodeHashes.length,
+    store.logAudit(username || 'unknown', 'LOGIN_FAILED', 'Auth', `Rejected credentials from ${ip}`);
+    res.status(afterCheck.allowed ? 401 : 429).json({
+      error: afterCheck.allowed
+        ? 'Invalid username or password.'
+        : `Too many failed attempts. Locked for ${Math.ceil(afterCheck.retryAfterSec / 60)} minute(s).`,
+      lockedOut: !afterCheck.allowed,
+      retryAfterSec: afterCheck.retryAfterSec,
     });
   });
 
@@ -591,7 +684,11 @@ export function createAdminAndCmsBundle(): {
 
     authLimiter.reset(ip);
     const { token, payload } = signToken(
-      { sub: active.username, purpose: 'admin_session' },
+      {
+        sub: active.username,
+        purpose: 'admin_session',
+        meta: { role: 'owner', displayName: 'Abhinav Kumar' },
+      },
       sessionSecret,
       SESSION_TTL_SECONDS
     );
@@ -681,7 +778,7 @@ export function createAdminAndCmsBundle(): {
     });
   });
 
-  router.put('/api/admin/content', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+  router.put('/api/admin/content', requireOwnerOnly, (req: AuthenticatedRequest, res) => {
     const actor = req.adminUser?.username || 'admin';
     const body = (req.body ?? {}) as { content?: Partial<SiteContent>; sectionLabel?: string };
     const incoming = body.content ?? (req.body as Partial<SiteContent>);
@@ -715,7 +812,7 @@ export function createAdminAndCmsBundle(): {
     });
   });
 
-  router.post('/api/admin/content/import', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+  router.post('/api/admin/content/import', requireOwnerOnly, (req: AuthenticatedRequest, res) => {
     const actor = req.adminUser?.username || 'admin';
     const body = (req.body ?? {}) as { content?: Partial<SiteContent> };
     if (!body.content || typeof body.content !== 'object') {
@@ -737,7 +834,7 @@ export function createAdminAndCmsBundle(): {
     res.json({ content: result.content, auditEntry: audit });
   });
 
-  router.post('/api/admin/content/reset', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+  router.post('/api/admin/content/reset', requireOwnerOnly, (req: AuthenticatedRequest, res) => {
     const actor = req.adminUser?.username || 'admin';
     const reset = store.resetContent(actor);
     const audit = store.logAudit(
@@ -911,7 +1008,7 @@ export function createAdminAndCmsBundle(): {
   // =========================================================================
   // SECURITY (PASSWORD CHANGE & RECOVERY CODES FOR FORGOT PASSWORD)
   // =========================================================================
-  router.post('/api/admin/security/change-password', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+  router.post('/api/admin/security/change-password', requireOwnerOnly, (req: AuthenticatedRequest, res) => {
     const active = getActiveAuth();
     if (!active) {
       res.status(409).json({ error: 'Admin Vault not configured.' });
@@ -972,7 +1069,7 @@ export function createAdminAndCmsBundle(): {
 
   router.post(
     '/api/admin/security/regenerate-recovery-codes',
-    requireAdminAuth,
+    requireOwnerOnly,
     (req: AuthenticatedRequest, res) => {
       const active = getActiveAuth();
       if (!active || active.source === 'env') {
@@ -1004,7 +1101,7 @@ export function createAdminAndCmsBundle(): {
     }
   );
 
-  const verifySessionToken = (req: Request): { username: string; jti: string; exp: number } | null => {
+  const verifySessionToken = (req: Request): AdminSessionUser | null => {
     const bearerToken = extractBearerToken(req);
     const cookies = parseCookieHeader(req.headers.cookie);
     const cookieToken = cookies[SESSION_COOKIE_NAME] || null;
@@ -1012,7 +1109,14 @@ export function createAdminAndCmsBundle(): {
     if (!token) return null;
     const payload = verifyToken(token, sessionSecret, 'admin_session');
     if (!payload || revokedJtis.has(payload.jti)) return null;
-    return { username: payload.sub, jti: payload.jti, exp: payload.exp };
+    return {
+      username: payload.sub,
+      jti: payload.jti,
+      exp: payload.exp,
+      role: normalizeCrmRole(payload.meta?.role),
+      displayName: payload.meta?.displayName || payload.sub,
+      userId: payload.meta?.userId || undefined,
+    };
   };
 
   return { router, store, verifySessionToken };

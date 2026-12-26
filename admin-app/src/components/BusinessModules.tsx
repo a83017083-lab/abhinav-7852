@@ -12,6 +12,7 @@ import {
   type DealRecord,
   type MilestoneRecord,
   type ServiceRecord,
+  type TeamDirectoryItem,
 } from '../crmTypes';
 
 // =============================================================================
@@ -97,8 +98,8 @@ export const ContactsModule: React.FC = () => {
         )}
       </div>
       {showModal && (
-        <div className="crm-backdrop-fade fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <form onSubmit={submit} className="crm-card crm-modal-enter max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-3">
+        <div className="crm-backdrop-fade fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <form onSubmit={submit} className="crm-card crm-modal-enter max-w-lg w-full max-h-[88dvh] overflow-y-auto my-4 sm:my-auto p-5 sm:p-6 space-y-3">
             <div className="flex justify-between items-center">
               <h3 className="text-lg font-bold">New Contact</h3>
               <button type="button" onClick={() => setShowModal(false)}><X className="w-5 h-5" /></button>
@@ -209,8 +210,8 @@ export const ClientsModule: React.FC = () => {
       )}
 
       {showModal && (
-        <div className="crm-backdrop-fade fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <form onSubmit={submit} className="crm-card crm-modal-enter max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-3">
+        <div className="crm-backdrop-fade fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <form onSubmit={submit} className="crm-card crm-modal-enter max-w-lg w-full max-h-[88dvh] overflow-y-auto my-4 sm:my-auto p-5 sm:p-6 space-y-3">
             <div className="flex justify-between items-center"><h3 className="text-lg font-bold">New Client</h3><button type="button" onClick={() => setShowModal(false)}><X className="w-5 h-5" /></button></div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-end">
               <div className="min-w-0"><label className="crm-label">Full Name *</label><input required className="crm-input" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} /></div>
@@ -280,20 +281,27 @@ export const ClientsModule: React.FC = () => {
 // =============================================================================
 export const DealsModule: React.FC = () => {
   const [deals, setDeals] = useState<DealRecord[]>([]);
+  const [team, setTeam] = useState<TeamDirectoryItem[]>([]);
   const [view, setView] = useState<'kanban' | 'list'>('kanban');
   const [showModal, setShowModal] = useState(false);
-  const [form, setForm] = useState({ title: '', serviceType: 'AI Automations', currency: 'INR' as 'INR' | 'USD', estimatedValue: 50000, stage: 'discovery', probability: 40, nextAction: '' });
+  const [form, setForm] = useState({ title: '', serviceType: 'AI Automations', currency: 'INR' as 'INR' | 'USD', estimatedValue: 50000, stage: 'discovery', probability: 40, nextAction: '', assignedToId: '', assignedToName: '' });
 
   const load = async () => {
     const d = await adminApiFetch<{ deals: DealRecord[] }>('/api/v1/deals');
     setDeals(d.deals);
   };
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    void load();
+    void adminApiFetch<{ members: TeamDirectoryItem[] }>('/api/v1/team-members/directory')
+      .then((d) => setTeam(d.members || []))
+      .catch(() => setTeam([]));
+  }, []);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await adminApiFetch<{ deal: DealRecord }>('/api/v1/deals', { method: 'POST', body: form });
     setDeals((p) => [res.deal, ...p]);
+    setForm({ title: '', serviceType: 'AI Automations', currency: 'INR', estimatedValue: 50000, stage: 'discovery', probability: 40, nextAction: '', assignedToId: '', assignedToName: '' });
     setShowModal(false);
   };
 
@@ -337,6 +345,7 @@ export const DealsModule: React.FC = () => {
                         <p className="font-semibold text-[var(--ink-primary)]">{d.title}</p>
                         <p className="font-mono font-bold text-[var(--accent)] tabular-nums">{formatMoney(d.estimatedValue, d.currency)}</p>
                         <p className="text-[11px] text-[var(--ink-muted)]">{d.serviceType} · {d.probability}% prob</p>
+                        {d.assignedToName && <p className="text-[10px] font-mono text-[var(--ink-secondary)]">Owner: {d.assignedToName}</p>}
                         <select value={d.stage} onChange={(e) => void moveStage(d.id, e.target.value)} className="crm-input crm-input-sm">
                           {DEAL_STAGES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
                         </select>
@@ -364,8 +373,8 @@ export const DealsModule: React.FC = () => {
       )}
 
       {showModal && (
-        <div className="crm-backdrop-fade fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <form onSubmit={submit} className="crm-card crm-modal-enter max-w-md w-full max-h-[90vh] overflow-y-auto p-6 space-y-3">
+        <div className="crm-backdrop-fade fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <form onSubmit={submit} className="crm-card crm-modal-enter max-w-md w-full max-h-[88dvh] overflow-y-auto my-4 sm:my-auto p-5 sm:p-6 space-y-3">
             <div className="flex justify-between items-center"><h3 className="text-lg font-bold">New Deal</h3><button type="button" onClick={() => setShowModal(false)}><X className="w-5 h-5 text-[var(--ink-muted)]" /></button></div>
             <div className="min-w-0"><label className="crm-label">Deal Title *</label><input required className="crm-input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-end">
@@ -373,6 +382,22 @@ export const DealsModule: React.FC = () => {
               <div className="min-w-0"><label className="crm-label">Currency</label><select className="crm-input" value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value as 'INR' | 'USD' })}><option value="INR">INR</option><option value="USD">USD</option></select></div>
               <div className="min-w-0"><label className="crm-label">Stage</label><select className="crm-input" value={form.stage} onChange={(e) => setForm({ ...form, stage: e.target.value })}>{DEAL_STAGES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select></div>
               <div className="min-w-0"><label className="crm-label">Probability %</label><input type="number" min={0} max={100} className="crm-input" value={form.probability} onChange={(e) => setForm({ ...form, probability: Number(e.target.value) })} /></div>
+            </div>
+            <div className="min-w-0">
+              <label className="crm-label">Assigned To</label>
+              <select
+                className="crm-input"
+                value={form.assignedToId}
+                onChange={(e) => {
+                  const member = team.find((m) => m.id === e.target.value);
+                  setForm({ ...form, assignedToId: e.target.value, assignedToName: member?.fullName || '' });
+                }}
+              >
+                <option value="">Unassigned</option>
+                {team.map((m) => (
+                  <option key={m.id} value={m.id}>{m.fullName}</option>
+                ))}
+              </select>
             </div>
             <div className="min-w-0"><label className="crm-label">Next Action</label><input className="crm-input" value={form.nextAction} onChange={(e) => setForm({ ...form, nextAction: e.target.value })} /></div>
             <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={() => setShowModal(false)} className="crm-btn-secondary">Cancel</button><button type="submit" className="crm-btn-primary">Save Deal</button></div>
@@ -388,16 +413,22 @@ export const DealsModule: React.FC = () => {
 // =============================================================================
 export const ProjectsModule: React.FC = () => {
   const [projects, setProjects] = useState<CrmProjectRecord[]>([]);
+  const [team, setTeam] = useState<TeamDirectoryItem[]>([]);
   const [showModal, setShowModal] = useState(false);
   const [active, setActive] = useState<{ project: CrmProjectRecord; milestones: MilestoneRecord[] } | null>(null);
   const [newMilestone, setNewMilestone] = useState('');
-  const [form, setForm] = useState({ title: '', category: 'AI Automation', description: '', budget: 0, currency: 'INR' as 'INR' | 'USD', status: 'planning', priority: 'medium', deadline: '' });
+  const [form, setForm] = useState({ title: '', category: 'AI Automation', description: '', budget: 0, currency: 'INR' as 'INR' | 'USD', status: 'planning', priority: 'medium', deadline: '', leadOwnerName: '' });
 
   const load = async () => {
     const d = await adminApiFetch<{ projects: CrmProjectRecord[] }>('/api/v1/projects');
     setProjects(d.projects);
   };
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    void load();
+    void adminApiFetch<{ members: TeamDirectoryItem[] }>('/api/v1/team-members/directory')
+      .then((d) => setTeam(d.members || []))
+      .catch(() => setTeam([]));
+  }, []);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -406,6 +437,7 @@ export const ProjectsModule: React.FC = () => {
       body: { ...form, deadline: form.deadline || null },
     });
     setProjects((p) => [res.project, ...p]);
+    setForm({ title: '', category: 'AI Automation', description: '', budget: 0, currency: 'INR', status: 'planning', priority: 'medium', deadline: '', leadOwnerName: '' });
     setShowModal(false);
   };
 
@@ -462,8 +494,8 @@ export const ProjectsModule: React.FC = () => {
       )}
 
       {showModal && (
-        <div className="crm-backdrop-fade fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <form onSubmit={submit} className="crm-card crm-modal-enter max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-3">
+        <div className="crm-backdrop-fade fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <form onSubmit={submit} className="crm-card crm-modal-enter max-w-lg w-full max-h-[88dvh] overflow-y-auto my-4 sm:my-auto p-5 sm:p-6 space-y-3">
             <div className="flex justify-between items-center"><h3 className="text-lg font-bold">Create Project</h3><button type="button" onClick={() => setShowModal(false)}><X className="w-5 h-5 text-[var(--ink-muted)]" /></button></div>
             <div className="min-w-0"><label className="crm-label">Project Title *</label><input required className="crm-input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-end">
@@ -471,6 +503,15 @@ export const ProjectsModule: React.FC = () => {
               <div className="min-w-0"><label className="crm-label">Budget</label><input type="number" className="crm-input" value={form.budget} onChange={(e) => setForm({ ...form, budget: Number(e.target.value) })} /></div>
               <div className="min-w-0"><label className="crm-label">Status</label><select className="crm-input" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}><option value="planning">Planning</option><option value="in_progress">In Progress</option><option value="review">Review</option><option value="completed">Completed</option><option value="on_hold">On Hold</option><option value="cancelled">Cancelled</option></select></div>
               <div className="min-w-0"><label className="crm-label">Deadline</label><input type="date" className="crm-input" value={form.deadline} onChange={(e) => setForm({ ...form, deadline: e.target.value })} /></div>
+            </div>
+            <div className="min-w-0">
+              <label className="crm-label">Lead Owner</label>
+              <select className="crm-input" value={form.leadOwnerName} onChange={(e) => setForm({ ...form, leadOwnerName: e.target.value })}>
+                <option value="">Unassigned</option>
+                {team.map((m) => (
+                  <option key={m.id} value={m.fullName}>{m.fullName}</option>
+                ))}
+              </select>
             </div>
             <div className="min-w-0"><label className="crm-label">Description</label><textarea rows={3} className="crm-input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
             <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={() => setShowModal(false)} className="crm-btn-secondary">Cancel</button><button type="submit" className="crm-btn-primary">Create</button></div>
@@ -500,6 +541,15 @@ export const ProjectsModule: React.FC = () => {
                 <div className="h-[2.125rem] flex items-center px-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)]">
                   <input type="range" min={0} max={100} value={active.project.progressPercent} onChange={(e) => void updateProject(active.project.id, { progressPercent: Number(e.target.value) })} className="w-full" />
                 </div>
+              </div>
+              <div className="sm:col-span-2 min-w-0">
+                <label className="crm-label">Lead Owner</label>
+                <select className="crm-input crm-input-sm" value={active.project.leadOwnerName || ''} onChange={(e) => void updateProject(active.project.id, { leadOwnerName: e.target.value })}>
+                  <option value="">Unassigned</option>
+                  {team.map((m) => (
+                    <option key={m.id} value={m.fullName}>{m.fullName}</option>
+                  ))}
+                </select>
               </div>
             </div>
             <div className="space-y-2">
@@ -620,8 +670,8 @@ export const ServicesModule: React.FC = () => {
       </div>
 
       {showModal && (
-        <div className="crm-backdrop-fade fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <form onSubmit={submit} className="crm-card crm-modal-enter max-w-md w-full max-h-[90vh] overflow-y-auto p-6 space-y-3">
+        <div className="crm-backdrop-fade fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <form onSubmit={submit} className="crm-card crm-modal-enter max-w-md w-full max-h-[88dvh] overflow-y-auto my-4 sm:my-auto p-5 sm:p-6 space-y-3">
             <div className="flex justify-between items-center"><h3 className="text-lg font-bold">Add Service</h3><button type="button" onClick={() => setShowModal(false)}><X className="w-5 h-5 text-[var(--ink-muted)]" /></button></div>
             <div className="min-w-0"><label className="crm-label">Title *</label><input required className="crm-input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></div>
             <div className="min-w-0"><label className="crm-label">Category</label><input className="crm-input" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} /></div>

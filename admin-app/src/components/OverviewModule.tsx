@@ -22,17 +22,19 @@ import {
   Minus,
   Plus,
   Receipt,
+  Sparkles,
   TrendingUp,
   UserPlus,
   Users,
-  Workflow,
 } from 'lucide-react';
 import { adminApiFetch } from '../api';
 import {
+  ROLE_LABELS,
   formatMoney,
   formatShortDate,
   statusColorClass,
   type AdminModuleId,
+  type CrmRole,
   type DashboardOverviewData,
 } from '../crmTypes';
 import {
@@ -60,8 +62,7 @@ type OverviewSection =
   | 'charts'
   | 'pipeline'
   | 'inquiries'
-  | 'activity'
-  | 'integrations';
+  | 'activity';
 
 interface SectionMeta {
   id: OverviewSection;
@@ -113,13 +114,6 @@ const OVERVIEW_SECTIONS: SectionMeta[] = [
     description: '91-day heatmap, audit feed & comms',
     icon: Activity,
     showDateBar: true,
-  },
-  {
-    id: 'integrations',
-    label: 'Integrations',
-    description: 'Connected services & webhook health',
-    icon: Workflow,
-    showDateBar: false,
   },
 ];
 
@@ -221,12 +215,24 @@ export const OverviewModule: React.FC<{
   onRefreshTrigger?: number;
   isEditorial?: boolean;
   videoBackdrop?: boolean;
-}> = ({ onNavigate, onRefreshTrigger, isEditorial = false, videoBackdrop = true }) => {
+  role?: CrmRole;
+  displayName?: string;
+  onAskAi?: (prompt?: string) => void;
+}> = ({
+  onNavigate,
+  onRefreshTrigger,
+  isEditorial = false,
+  videoBackdrop = true,
+  role = 'owner',
+  displayName = 'Abhinav Kumar',
+  onAskAi,
+}) => {
   const [section, setSection] = useState<OverviewSection>(() => loadSavedSection());
   const [sectionDir, setSectionDir] = useState<'forward' | 'back'>('forward');
   const [preset, setPreset] = useState<DatePreset>(() => loadSavedPreset());
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [aiDraftPrompt, setAiDraftPrompt] = useState('');
 
   const [overview, setOverview] = useState<DashboardOverviewData | null>(null);
   const [analytics, setAnalytics] = useState<AnalyticsPayload | null>(null);
@@ -268,9 +274,12 @@ export const OverviewModule: React.FC<{
         qs.set('from', from);
         qs.set('to', to);
       }
+      const canViewAnalytics = role !== 'team_member';
       const [ov, an] = await Promise.all([
         adminApiFetch<DashboardOverviewData>('/api/v1/dashboard'),
-        adminApiFetch<AnalyticsPayload>(`/api/v1/analytics?${qs.toString()}`),
+        canViewAnalytics
+          ? adminApiFetch<AnalyticsPayload>(`/api/v1/analytics?${qs.toString()}`).catch(() => null)
+          : Promise.resolve(null),
       ]);
       setOverview(ov);
       setAnalytics(an);
@@ -284,7 +293,7 @@ export const OverviewModule: React.FC<{
   useEffect(() => {
     if (preset === 'custom' && (!from || !to)) return;
     void load();
-  }, [onRefreshTrigger, preset, from, to]);
+  }, [onRefreshTrigger, preset, from, to, role]);
 
   const kpiGroups = useMemo((): Array<{ title: string; subtitle: string; items: KpiDef[] }> => {
     if (!analytics) return [];
@@ -344,126 +353,343 @@ export const OverviewModule: React.FC<{
     ];
   }, [analytics]);
 
-  const quickActions: Array<{ label: string; icon: React.ReactNode; target: AdminModuleId }> = [
-    { label: 'Add Lead', icon: <UserPlus className="w-4 h-4" />, target: 'leads' },
-    { label: 'Add Client', icon: <Users className="w-4 h-4" />, target: 'clients' },
-    { label: 'Create Project', icon: <FolderKanban className="w-4 h-4" />, target: 'projects' },
-    { label: 'Create Task', icon: <CheckSquare className="w-4 h-4" />, target: 'tasks' },
-    { label: 'Add Service', icon: <Briefcase className="w-4 h-4" />, target: 'services' },
-    { label: 'Create Proposal', icon: <FileText className="w-4 h-4" />, target: 'proposals' },
-    { label: 'Create Invoice', icon: <Receipt className="w-4 h-4" />, target: 'invoices' },
-    { label: 'Analytics Studio', icon: <BarChart3 className="w-4 h-4" />, target: 'analytics' },
-    { label: 'Export Reports', icon: <FileSpreadsheet className="w-4 h-4" />, target: 'reports' },
-    { label: 'Portfolio CMS', icon: <Globe className="w-4 h-4" />, target: 'portfolio-cms' },
+  const quickActions: Array<{ label: string; icon: React.ReactNode; target: AdminModuleId; roles?: CrmRole[] }> = [
+    { label: 'Add Lead', icon: <UserPlus className="w-4 h-4" />, target: 'leads', roles: ['owner', 'account_manager'] },
+    { label: 'Add Client', icon: <Users className="w-4 h-4" />, target: 'clients', roles: ['owner', 'account_manager', 'finance'] },
+    { label: 'Create Project', icon: <FolderKanban className="w-4 h-4" />, target: 'projects', roles: ['owner', 'account_manager', 'team_member'] },
+    { label: 'Create Task', icon: <CheckSquare className="w-4 h-4" />, target: 'tasks', roles: ['owner', 'account_manager', 'team_member'] },
+    { label: 'Add Service', icon: <Briefcase className="w-4 h-4" />, target: 'services', roles: ['owner', 'account_manager'] },
+    { label: 'Create Proposal', icon: <FileText className="w-4 h-4" />, target: 'proposals', roles: ['owner', 'account_manager', 'finance'] },
+    { label: 'Finance & Invoices', icon: <Receipt className="w-4 h-4" />, target: 'invoices', roles: ['owner', 'finance'] },
+    { label: 'Analytics Studio', icon: <BarChart3 className="w-4 h-4" />, target: 'analytics', roles: ['owner', 'account_manager', 'finance'] },
+    { label: 'Export Reports', icon: <FileSpreadsheet className="w-4 h-4" />, target: 'reports', roles: ['owner', 'account_manager', 'finance'] },
+    { label: 'Portfolio CMS', icon: <Globe className="w-4 h-4" />, target: 'portfolio-cms', roles: ['owner'] },
   ];
 
-  const activeIdx = OVERVIEW_SECTIONS.findIndex((s) => s.id === section);
-  const activeMeta = OVERVIEW_SECTIONS[activeIdx] ?? OVERVIEW_SECTIONS[0];
-  const prevMeta = activeIdx > 0 ? OVERVIEW_SECTIONS[activeIdx - 1] : null;
-  const nextMeta = activeIdx < OVERVIEW_SECTIONS.length - 1 ? OVERVIEW_SECTIONS[activeIdx + 1] : null;
+  const visibleQuickActions = quickActions.filter((qa) => !qa.roles || qa.roles.includes(role));
+
+  const visibleSections = useMemo(() => {
+    if (role === 'team_member') {
+      return OVERVIEW_SECTIONS.filter((s) => s.id === 'summary' || s.id === 'activity');
+    }
+    return OVERVIEW_SECTIONS;
+  }, [role]);
+
+  const effectiveSection = visibleSections.some((s) => s.id === section) ? section : 'summary';
+  const activeIdx = visibleSections.findIndex((s) => s.id === effectiveSection);
+  const activeMeta = visibleSections[activeIdx] ?? visibleSections[0];
+  const prevMeta = activeIdx > 0 ? visibleSections[activeIdx - 1] : null;
+  const nextMeta = activeIdx < visibleSections.length - 1 ? visibleSections[activeIdx + 1] : null;
 
   const getTabCount = (id: OverviewSection): string | null => {
     if (id === 'kpis') return '16';
     if (id === 'inquiries' && overview) return String(overview.recentInquiries.length);
-    if (id === 'integrations' && overview) {
-      const connected = overview.integrations.filter((i) => i.status === 'connected').length;
-      return `${connected}/${overview.integrations.length}`;
-    }
     return null;
   };
 
   const getSectionHighlight = (id: OverviewSection): string => {
-    if (!overview || !analytics) return 'View details';
+    if (!overview) return 'View details';
     switch (id) {
       case 'kpis':
         return '16 live metrics across 4 groups';
       case 'charts':
-        return `${analytics.range.label} · 4 interactive graphs`;
+        return analytics ? `${analytics.range.label} · 4 interactive graphs` : 'Revenue & leads trends';
       case 'pipeline':
-        return `${analytics.charts.leadsBySource.length} lead sources tracked`;
+        return analytics ? `${analytics.charts.leadsBySource.length} lead sources tracked` : 'Conversion funnel';
       case 'inquiries':
         return `${overview.recentInquiries.length} recent inquiries`;
       case 'activity':
         return `${overview.recentActivities.length} logged events`;
-      case 'integrations': {
-        const connected = overview.integrations.filter((i) => i.status === 'connected').length;
-        return `${connected} of ${overview.integrations.length} connected`;
-      }
       default:
         return '';
     }
   };
 
+  const greetingText = (() => {
+    const h = new Date().getHours();
+    if (h < 12) return 'Good morning';
+    if (h < 17) return 'Good afternoon';
+    return 'Good evening';
+  })();
+
+  const todayFormatted = new Date().toLocaleDateString('en-IN', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+
+  const aiPromptChips: string[] = useMemo(() => {
+    if (role === 'finance') {
+      return ['Which invoices are overdue?', "Give me this month's revenue summary", 'Show active retainer MRR'];
+    }
+    if (role === 'team_member') {
+      return ['What tasks are assigned to me?', 'Show active projects', 'Any open client requests?'];
+    }
+    if (role === 'account_manager') {
+      return ['Which deals are pending?', 'Show open client requests', 'How many active clients do I have?'];
+    }
+    return ['How many active clients do I have?', 'Which invoices are overdue?', "Summarize this month's revenue", 'What tasks are assigned to each team member?'];
+  }, [role]);
+
   const renderSectionContent = () => {
-    if (!overview || !analytics) return null;
+    if (!overview) return null;
 
     const slideClass = sectionDir === 'back' ? 'crm-slide-back' : 'crm-slide-forward';
 
-    switch (section) {
+    switch (effectiveSection) {
       case 'summary':
         return (
           <div key="summary" className={`space-y-5 ${slideClass}`}>
-            {/* 4 Headline KPIs */}
-            <div className="crm-stagger grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-              {headlineKpis.map((def) => (
-                <KpiCard
-                  key={def.key}
-                  label={def.label}
-                  metric={def.metric}
-                  format={def.format}
-                  color={def.color}
-                  onClick={() => onNavigate(def.target)}
-                />
-              ))}
+            {/* Greeting Hero + Inline Ask Vectora AI OS Bar */}
+            <div className="crm-card p-5 sm:p-6 bg-gradient-to-br from-[var(--bg-surface)] via-[var(--bg-surface)] to-[var(--accent-soft)]/50 border-[var(--border-subtle)] space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--accent)] font-bold">
+                    {ROLE_LABELS[role]} Workspace · {todayFormatted}
+                  </p>
+                  <h3 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--ink-primary)]">
+                    {greetingText}, {displayName}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-[var(--ink-muted)]">
+                    {role === 'finance'
+                      ? `${overview.stats.pendingInvoices} pending invoice(s) · ${overview.stats.overdueInvoices ?? 0} overdue · ${formatMoney(overview.stats.retainerMrr ?? 0, 'INR')} retainer MRR.`
+                      : role === 'team_member'
+                      ? `${overview.stats.activeProjects} active project(s) · ${overview.stats.pendingTasks} pending task(s) · ${overview.stats.openClientRequests ?? 0} open client request(s).`
+                      : `${overview.stats.activeClients} active client(s) · ${overview.stats.activeProjects} active project(s) · ${overview.stats.openClientRequests ?? 0} open request(s) · ${overview.stats.activeCampaigns ?? 0} active campaign(s).`}
+                  </p>
+                </div>
+                {(overview.stats.pendingApprovals ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('ai-os')}
+                    className="crm-btn-secondary crm-btn-sm border-amber-400/60 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 shrink-0"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Needs you: {overview.stats.pendingApprovals} approval(s)
+                  </button>
+                )}
+              </div>
+
+              {onAskAi && (
+                <div className="space-y-2.5">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const q = aiDraftPrompt.trim();
+                      onAskAi(q || undefined);
+                      setAiDraftPrompt('');
+                    }}
+                    className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
+                  >
+                    <div className="relative flex-1">
+                      <Sparkles className="w-4 h-4 text-[var(--accent)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={aiDraftPrompt}
+                        onChange={(e) => setAiDraftPrompt(e.target.value)}
+                        placeholder="Ask Vectora AI OS about your live CRM data..."
+                        className="crm-input pl-9 bg-[var(--bg-surface)]"
+                      />
+                    </div>
+                    <button type="submit" className="crm-btn-primary shrink-0">
+                      Ask AI OS <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </form>
+                  <div className="flex flex-wrap gap-1.5">
+                    {aiPromptChips.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => onAskAi(chip)}
+                        className="text-[11px] font-medium px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer transition-colors"
+                      >
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
-            {/* Explore Overview Sections */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-base font-bold text-[var(--ink-primary)]">Overview Pages</h3>
-                <span className="text-xs font-semibold text-[var(--ink-muted)]">
-                  Organized into focused sections
-                </span>
+            {/* 4 Headline KPIs (when analytics available) OR Role-scoped live stat strip */}
+            {headlineKpis.length > 0 ? (
+              <div className="crm-stagger grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                {headlineKpis.map((def) => (
+                  <KpiCard
+                    key={def.key}
+                    label={def.label}
+                    metric={def.metric}
+                    format={def.format}
+                    color={def.color}
+                    onClick={() => onNavigate(def.target)}
+                  />
+                ))}
               </div>
-              <div className="crm-stagger grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                {OVERVIEW_SECTIONS.filter((s) => s.id !== 'summary').map((s) => {
-                  const Icon = s.icon;
-                  return (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() => selectSection(s.id, true)}
-                      className="crm-card crm-card-interactive p-4 text-left flex items-start justify-between gap-3 group cursor-pointer"
-                    >
-                      <div className="flex items-start gap-3 min-w-0">
-                        <div
-                          className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105"
-                          style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                        >
-                          <Icon className="w-[18px] h-[18px]" />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-[var(--ink-primary)] truncate">{s.label}</p>
-                          <p className="text-xs font-medium text-[var(--ink-muted)] mt-0.5 leading-snug">
-                            {s.description}
-                          </p>
-                          <p className="text-xs font-bold text-[var(--accent)] mt-2 tabular-nums">
-                            {getSectionHighlight(s.id)}
-                          </p>
-                        </div>
-                      </div>
-                      <ArrowRight className="w-4 h-4 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-1 transition-all shrink-0 mt-1" />
-                    </button>
-                  );
-                })}
+            ) : (
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <button type="button" onClick={() => onNavigate('projects')} className="crm-card p-4 text-left hover:border-[var(--accent)] cursor-pointer">
+                  <p className="text-xs font-bold text-[var(--ink-secondary)]">Active Projects</p>
+                  <p className="text-2xl font-extrabold tabular-nums mt-1">{overview.stats.activeProjects}</p>
+                </button>
+                <button type="button" onClick={() => onNavigate('projects')} className="crm-card p-4 text-left hover:border-[var(--accent)] cursor-pointer">
+                  <p className="text-xs font-bold text-[var(--ink-secondary)]">Completed Projects</p>
+                  <p className="text-2xl font-extrabold tabular-nums mt-1">{overview.stats.completedProjects ?? 0}</p>
+                </button>
+                <button type="button" onClick={() => onNavigate('tasks')} className="crm-card p-4 text-left hover:border-[var(--accent)] cursor-pointer">
+                  <p className="text-xs font-bold text-[var(--ink-secondary)]">Pending Tasks</p>
+                  <p className="text-2xl font-extrabold tabular-nums mt-1">{overview.stats.pendingTasks}</p>
+                </button>
+                <button type="button" onClick={() => onNavigate('client-requests')} className="crm-card p-4 text-left hover:border-[var(--accent)] cursor-pointer">
+                  <p className="text-xs font-bold text-[var(--ink-secondary)]">Open Requests</p>
+                  <p className="text-2xl font-extrabold tabular-nums mt-1">{overview.stats.openClientRequests ?? 0}</p>
+                </button>
               </div>
+            )}
+
+            {/* Business Health & Finance / Operations Strip */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+              {(role === 'owner' || role === 'finance') && (
+                <>
+                  <button type="button" onClick={() => onNavigate('invoices')} className="crm-card p-4 text-left hover:border-[var(--accent)] cursor-pointer">
+                    <p className="text-[11px] font-mono uppercase text-[var(--ink-muted)]">Monthly Revenue</p>
+                    <p className="text-lg font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400 mt-1">
+                      {formatMoney(overview.stats.monthlyRevenue ?? 0, 'INR')}
+                    </p>
+                    <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
+                      Expenses: {formatMoney(overview.stats.monthlyExpenses ?? 0, 'INR')}
+                    </p>
+                  </button>
+                  <button type="button" onClick={() => onNavigate('invoices')} className="crm-card p-4 text-left hover:border-[var(--accent)] cursor-pointer">
+                    <p className="text-[11px] font-mono uppercase text-[var(--ink-muted)]">Active Retainer MRR</p>
+                    <p className="text-lg font-extrabold tabular-nums text-[var(--accent)] mt-1">
+                      {formatMoney(overview.stats.retainerMrr ?? 0, 'INR')}
+                    </p>
+                    <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
+                      Overdue invoices: {overview.stats.overdueInvoices ?? 0}
+                    </p>
+                  </button>
+                </>
+              )}
+              <button type="button" onClick={() => onNavigate('client-requests')} className="crm-card p-4 text-left hover:border-[var(--accent)] cursor-pointer">
+                <p className="text-[11px] font-mono uppercase text-[var(--ink-muted)]">Open Client Requests</p>
+                <p className="text-lg font-extrabold tabular-nums text-[var(--ink-primary)] mt-1">
+                  {overview.stats.openClientRequests ?? 0}
+                </p>
+                <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">Completed projects: {overview.stats.completedProjects ?? 0}</p>
+              </button>
+              <button type="button" onClick={() => onNavigate('campaigns')} className="crm-card p-4 text-left hover:border-[var(--accent)] cursor-pointer">
+                <p className="text-[11px] font-mono uppercase text-[var(--ink-muted)]">Active Campaigns</p>
+                <p className="text-lg font-extrabold tabular-nums text-[var(--ink-primary)] mt-1">
+                  {overview.stats.activeCampaigns ?? 0}
+                </p>
+                <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">Team members: {overview.stats.teamMembersCount ?? 0}</p>
+              </button>
             </div>
+
+            {/* Needs You + Team Workload Preview */}
+            {(overview.pendingProposals?.length || overview.teamWorkload?.length) ? (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {overview.pendingProposals && overview.pendingProposals.length > 0 && (
+                  <div className="crm-card p-5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-base font-bold text-[var(--ink-primary)]">Needs You — AI Action Queue</h3>
+                      <button type="button" onClick={() => onNavigate('ai-os')} className="text-xs font-bold text-[var(--accent)] hover:underline cursor-pointer">
+                        Review All
+                      </button>
+                    </div>
+                    <div className="divide-y divide-[var(--border-subtle)]">
+                      {overview.pendingProposals.slice(0, 4).map((p) => (
+                        <div key={p.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <p className="font-bold text-[var(--ink-primary)] truncate">{p.title}</p>
+                            <p className="text-[var(--ink-muted)] truncate">{p.summary}</p>
+                          </div>
+                          <span className="font-mono text-[10px] uppercase font-bold text-amber-700 dark:text-amber-400 shrink-0">
+                            Pending
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {role === 'owner' && overview.teamWorkload && overview.teamWorkload.length > 0 && (
+                  <div className="crm-card p-5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-base font-bold text-[var(--ink-primary)]">Team Workload Snapshot</h3>
+                      <button type="button" onClick={() => onNavigate('team')} className="text-xs font-bold text-[var(--accent)] hover:underline cursor-pointer">
+                        Manage Team
+                      </button>
+                    </div>
+                    <div className="divide-y divide-[var(--border-subtle)]">
+                      {overview.teamWorkload.slice(0, 5).map((m) => (
+                        <div key={m.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <p className="font-bold text-[var(--ink-primary)] truncate">{m.fullName}</p>
+                            <p className="text-[var(--ink-muted)] truncate">{m.jobTitle || ROLE_LABELS[(m.role as CrmRole)] || m.role}</p>
+                          </div>
+                          <div className="flex items-center gap-3 font-mono text-[11px] shrink-0">
+                            <span className="text-[var(--ink-secondary)]">{m.openTasks} tasks</span>
+                            <span className="text-[var(--accent)] font-semibold">{m.activeProjects} proj</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            {/* Explore Overview Sections */}
+            {visibleSections.length > 1 && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-base font-bold text-[var(--ink-primary)]">Overview Pages</h3>
+                  <span className="text-xs font-semibold text-[var(--ink-muted)]">
+                    Organized into focused sections
+                  </span>
+                </div>
+                <div className="crm-stagger grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {visibleSections.filter((s) => s.id !== 'summary').map((s) => {
+                    const Icon = s.icon;
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => selectSection(s.id, true)}
+                        className="crm-card crm-card-interactive p-4 text-left flex items-start justify-between gap-3 group cursor-pointer"
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div
+                            className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105"
+                            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                          >
+                            <Icon className="w-[18px] h-[18px]" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-[var(--ink-primary)] truncate">{s.label}</p>
+                            <p className="text-xs font-medium text-[var(--ink-muted)] mt-0.5 leading-snug">
+                              {s.description}
+                            </p>
+                            <p className="text-xs font-bold text-[var(--accent)] mt-2 tabular-nums">
+                              {getSectionHighlight(s.id)}
+                            </p>
+                          </div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 text-[var(--ink-muted)] group-hover:text-[var(--accent)] group-hover:translate-x-1 transition-all shrink-0 mt-1" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Quick Actions */}
             <div className="crm-card p-5">
               <h3 className="text-base font-bold text-[var(--ink-primary)] mb-3.5">Quick Actions</h3>
               <div className="crm-stagger grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-                {quickActions.map((qa) => (
+                {visibleQuickActions.map((qa) => (
                   <button
                     key={qa.label}
                     type="button"
@@ -506,6 +732,7 @@ export const OverviewModule: React.FC<{
         );
 
       case 'charts':
+        if (!analytics) return null;
         return (
           <div key="charts" className={`space-y-4 ${slideClass}`}>
             <div className="crm-stagger grid grid-cols-1 xl:grid-cols-2 gap-4">
@@ -568,6 +795,7 @@ export const OverviewModule: React.FC<{
         );
 
       case 'pipeline':
+        if (!analytics) return null;
         return (
           <div key="pipeline" className={`crm-stagger grid grid-cols-1 lg:grid-cols-3 gap-4 ${slideClass}`}>
             <ChartCard title="Lead Conversion Funnel" subtitle="End-to-end progression">
@@ -647,9 +875,11 @@ export const OverviewModule: React.FC<{
       case 'activity':
         return (
           <div key="activity" className={`space-y-4 ${slideClass}`}>
-            <ChartCard title="Activity Heatmap (91 Days)" subtitle="Daily CRM & automation events">
-              <HeatmapChart cells={analytics.charts.heatmap} />
-            </ChartCard>
+            {analytics && (
+              <ChartCard title="Activity Heatmap (91 Days)" subtitle="Daily CRM activity events">
+                <HeatmapChart cells={analytics.charts.heatmap} />
+              </ChartCard>
+            )}
 
             <div className="crm-stagger grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div className="crm-card p-5">
@@ -724,42 +954,6 @@ export const OverviewModule: React.FC<{
           </div>
         );
 
-      case 'integrations':
-        return (
-          <div key="integrations" className={`crm-card p-5 ${slideClass}`}>
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-              <div>
-                <h3 className="text-base font-bold text-[var(--ink-primary)] flex items-center gap-2">
-                  <Workflow className="w-4 h-4 text-[var(--accent-purple)]" /> Integration Status
-                </h3>
-                <p className="text-xs font-medium text-[var(--ink-muted)] mt-0.5">
-                  Live connection checks for automation, messaging, billing, and storage
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={() => onNavigate('n8n')} className="crm-btn-secondary crm-btn-sm">
-                  n8n Integrations
-                </button>
-                <button type="button" onClick={() => onNavigate('settings')} className="crm-btn-primary crm-btn-sm">
-                  Settings
-                </button>
-              </div>
-            </div>
-            <div className="crm-stagger grid grid-cols-1 md:grid-cols-2 gap-3">
-              {overview.integrations.map((item) => (
-                <div
-                  key={item.key}
-                  className="crm-pressable rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] px-4 py-3.5 flex items-center justify-between gap-3 hover:border-[var(--accent)]"
-                >
-                  <span className="text-sm font-bold text-[var(--ink-primary)] truncate">{item.label}</span>
-                  <span className={`font-mono text-xs font-bold shrink-0 ${statusColorClass(item.status)}`}>
-                    {item.status === 'connected' ? 'Connected' : 'Pending config'}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        );
     }
   };
 
@@ -796,12 +990,16 @@ export const OverviewModule: React.FC<{
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 no-print">
-          <button type="button" onClick={() => onNavigate('analytics')} className="crm-btn-secondary">
-            <BarChart3 className="w-4 h-4" /> Analytics Studio
-          </button>
-          <button type="button" onClick={() => onNavigate('leads')} className="crm-btn-primary">
-            <Plus className="w-4 h-4" /> New Lead
-          </button>
+          {role !== 'team_member' && (
+            <button type="button" onClick={() => onNavigate('analytics')} className="crm-btn-secondary">
+              <BarChart3 className="w-4 h-4" /> Analytics Studio
+            </button>
+          )}
+          {(role === 'owner' || role === 'account_manager') && (
+            <button type="button" onClick={() => onNavigate('leads')} className="crm-btn-primary">
+              <Plus className="w-4 h-4" /> New Lead
+            </button>
+          )}
         </div>
       </div>
 
@@ -811,9 +1009,9 @@ export const OverviewModule: React.FC<{
         aria-label="Overview sections"
         className="flex items-center gap-1.5 overflow-x-auto pb-1 no-print"
       >
-        {OVERVIEW_SECTIONS.map((s) => {
+        {visibleSections.map((s) => {
           const Icon = s.icon;
-          const active = s.id === section;
+          const active = s.id === effectiveSection;
           const count = getTabCount(s.id);
           return (
             <button
@@ -868,9 +1066,9 @@ export const OverviewModule: React.FC<{
         </div>
       )}
 
-      {loading && (!overview || !analytics) ? (
+      {loading && !overview ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {Array.from({ length: section === 'kpis' ? 8 : 4 }).map((_, i) => (
+          {Array.from({ length: effectiveSection === 'kpis' ? 8 : 4 }).map((_, i) => (
             <div key={i} className="crm-card h-32 crm-skeleton" />
           ))}
         </div>
@@ -891,7 +1089,7 @@ export const OverviewModule: React.FC<{
         </button>
 
         <span className="text-xs font-mono font-bold text-[var(--ink-secondary)] tabular-nums">
-          Page {activeIdx + 1} of {OVERVIEW_SECTIONS.length} · {activeMeta.label}
+          Page {activeIdx + 1} of {visibleSections.length} · {activeMeta.label}
         </span>
 
         <button

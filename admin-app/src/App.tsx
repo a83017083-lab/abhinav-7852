@@ -4,13 +4,11 @@ import {
   BarChart3,
   Bell,
   BookOpen,
-  Bot,
   Briefcase,
   Check,
   CheckCheck,
   CheckSquare,
   ChevronDown,
-  Cpu,
   ExternalLink,
   Eye,
   FileSpreadsheet,
@@ -18,10 +16,10 @@ import {
   FolderKanban,
   Globe,
   Image as ImageIcon,
-  KeyRound,
   LayoutDashboard,
   LogOut,
   Mail,
+  Megaphone,
   Menu,
   Palette,
   PanelLeftClose,
@@ -33,11 +31,13 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Sparkles,
+  Ticket,
   TrendingUp,
   UserCircle,
   UserPlus,
   Users,
-  Workflow,
+  UsersRound,
   X,
 } from 'lucide-react';
 import {
@@ -77,13 +77,14 @@ import {
   TasksMeetingsModule,
 } from './components/OperationsModules';
 import {
-  AiAssistantModule,
-  ApiManagementModule,
-  AutomationCenterModule,
   ContentManagementModule,
   KnowledgeBaseModule,
-  N8nIntegrationsModule,
 } from './components/AiAndAutomationModules';
+import { AiOsWorkspace } from './components/AiOsWorkspace';
+import { GlobalAiDrawer } from './components/GlobalAiDrawer';
+import { TeamModule } from './components/TeamModule';
+import { CampaignsModule } from './components/CampaignsModule';
+import { ClientRequestsModule } from './components/ClientRequestsModule';
 import { ActivityLogsModule, SettingsModule } from './components/SystemModules';
 import { AnalyticsStudioModule } from './components/AnalyticsStudioModule';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
@@ -101,8 +102,11 @@ import {
 } from './theme';
 import {
   ADMIN_NAV_ITEMS,
+  ROLE_LABELS,
   formatShortDate,
   type AdminModuleId,
+  type CrmRole,
+  type NavGroupId,
   type NotificationItem,
 } from './crmTypes';
 import type {
@@ -116,21 +120,21 @@ import type {
 const MODULE_ICONS: Record<AdminModuleId, React.ComponentType<{ className?: string; strokeWidth?: number }>> = {
   overview: LayoutDashboard,
   analytics: BarChart3,
+  'ai-os': Sparkles,
   'portfolio-cms': Globe,
   leads: UserPlus,
   contacts: Users,
   clients: UserCircle,
   deals: TrendingUp,
+  campaigns: Megaphone,
   projects: FolderKanban,
   services: Briefcase,
   proposals: FileText,
   invoices: Receipt,
   tasks: CheckSquare,
+  'client-requests': Ticket,
+  team: UsersRound,
   communications: Mail,
-  'ai-assistant': Bot,
-  automation: Cpu,
-  n8n: Workflow,
-  api: KeyRound,
   content: PenSquare,
   'knowledge-base': BookOpen,
   media: ImageIcon,
@@ -150,11 +154,11 @@ const CMS_SUB_TABS: Array<{ id: CmsSubTab; label: string }> = [
   { id: 'sections', label: 'Sections & SEO' },
 ];
 
-const NAV_GROUPS: Array<'Workspace' | 'CRM & Sales' | 'Delivery' | 'AI & Automation' | 'System'> = [
+const NAV_GROUPS: NavGroupId[] = [
   'Workspace',
   'CRM & Sales',
   'Delivery',
-  'AI & Automation',
+  'AI & Intelligence',
   'System',
 ];
 
@@ -171,6 +175,8 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [aiDrawerPrompt, setAiDrawerPrompt] = useState<string | null>(null);
   const [notifFilter, setNotifFilter] = useState<'all' | 'unread'>('all');
 
   const [session, setSession] = useState<StoredAdminSession | null>(() => readStoredSession());
@@ -201,10 +207,6 @@ export default function App() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [automationConfigured, setAutomationConfigured] = useState<{ connected: number; total: number }>({
-    connected: 0,
-    total: 0,
-  });
 
   const searchRef = useRef<HTMLDivElement | null>(null);
 
@@ -213,12 +215,15 @@ export default function App() {
     saveLocalThemeConfig(themeConfig);
   }, [themeConfig]);
 
-  // Global Ctrl/Cmd + K shortcut for Global Command Search
+  // Global Ctrl/Cmd + K (Command Search) and Ctrl/Cmd + J (Ask Vectora AI OS)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setGlobalSearchOpen((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        setAiDrawerOpen((v) => !v);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -263,20 +268,10 @@ export default function App() {
 
   const refreshTopbarMeta = async (activeSession: StoredAdminSession) => {
     try {
-      const [notifRes, intRes] = await Promise.all([
-        adminApiFetch<{ notifications: NotificationItem[] }>('/api/v1/notifications', {
-          token: activeSession.token,
-        }).catch(() => ({ notifications: [] })),
-        adminApiFetch<{ integrations: Array<{ status: string }> }>('/api/v1/settings/integrations', {
-          token: activeSession.token,
-        }).catch(() => ({ integrations: [] })),
-      ]);
+      const notifRes = await adminApiFetch<{ notifications: NotificationItem[] }>('/api/v1/notifications', {
+        token: activeSession.token,
+      }).catch(() => ({ notifications: [] }));
       setNotifications(notifRes.notifications || []);
-      const ints = intRes.integrations || [];
-      setAutomationConfigured({
-        connected: ints.filter((i) => i.status === 'connected').length,
-        total: ints.length,
-      });
     } catch {
       // non-fatal
     }
@@ -285,15 +280,25 @@ export default function App() {
   const loadWorkspace = async (activeSession: StoredAdminSession) => {
     setLoading(true);
     setErrorBanner(null);
+    const activeRole = (activeSession.role as CrmRole) || 'owner';
     try {
       const [data, h] = await Promise.all([
-        adminApiFetch<AdminDashboardPayload>('/api/admin/dashboard', {
-          token: activeSession.token,
-        }),
+        activeRole === 'owner'
+          ? adminApiFetch<AdminDashboardPayload>('/api/admin/dashboard', {
+              token: activeSession.token,
+            })
+          : adminApiFetch<AdminDashboardPayload>('/api/admin/dashboard', {
+              token: activeSession.token,
+            }).catch((err: Error & { status?: number }) => {
+              if (err.status === 403) return null;
+              throw err;
+            }),
         checkBackendHealth(),
       ]);
-      setDashboard(data);
-      setDraft(data.content);
+      if (data) {
+        setDashboard(data);
+        setDraft(data.content);
+      }
       setDirty(false);
       setHealth(h);
       void refreshTopbarMeta(activeSession);
@@ -494,13 +499,28 @@ export default function App() {
     setProfileOpen(false);
   };
 
+  const userRole: CrmRole = (session?.role as CrmRole) || 'owner';
+  const displayName = session?.displayName || session?.username || 'Abhinav Kumar';
+  const allowedSet = useMemo(() => {
+    if (session?.allowedModules && session.allowedModules.length > 0) {
+      return new Set<string>(session.allowedModules);
+    }
+    return new Set<string>(ADMIN_NAV_ITEMS.map((n) => n.id));
+  }, [session?.allowedModules]);
+
+  useEffect(() => {
+    if (session && !allowedSet.has(activeModule)) {
+      setActiveModule('overview');
+    }
+  }, [session, allowedSet, activeModule]);
+
   const groupedNav = useMemo(
     () =>
       NAV_GROUPS.map((group) => ({
         group,
-        items: ADMIN_NAV_ITEMS.filter((i) => i.group === group),
-      })),
-    []
+        items: ADMIN_NAV_ITEMS.filter((i) => i.group === group && allowedSet.has(i.id)),
+      })).filter((g) => g.items.length > 0),
+    [allowedSet]
   );
 
   const unreadNotifCount = notifications.filter((n) => !n.isRead).length;
@@ -803,17 +823,18 @@ export default function App() {
 
           {/* Right Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Automation status */}
+            {/* Global Vectora AI OS Trigger (Ctrl/Cmd + J) */}
             <button
               type="button"
-              onClick={() => selectModule('n8n')}
-              className="hidden xl:inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] px-2.5 py-1.5 text-[11px] font-mono text-[var(--ink-secondary)] hover:border-[var(--accent)]"
-              title="Integration connection status"
+              onClick={() => {
+                setAiDrawerPrompt(null);
+                setAiDrawerOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2.5 py-1.5 text-xs font-semibold text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer shrink-0"
+              title="Ask Vectora AI OS (Ctrl+J)"
             >
-              <Workflow className="w-3.5 h-3.5 text-[var(--accent-purple)]" />
-              <span>
-                Integrations {automationConfigured.connected}/{automationConfigured.total || 6}
-              </span>
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Ask AI OS</span>
             </button>
 
             {/* System Health */}
@@ -858,9 +879,12 @@ export default function App() {
                     { label: 'New Client', id: 'clients' as AdminModuleId },
                     { label: 'New Project', id: 'projects' as AdminModuleId },
                     { label: 'New Task', id: 'tasks' as AdminModuleId },
+                    { label: 'New Client Request', id: 'client-requests' as AdminModuleId },
                     { label: 'Create Invoice', id: 'invoices' as AdminModuleId },
                     { label: 'Open Portfolio CMS', id: 'portfolio-cms' as AdminModuleId },
-                  ].map((item) => (
+                  ]
+                    .filter((item) => allowedSet.has(item.id))
+                    .map((item) => (
                     <button
                       key={item.label}
                       type="button"
@@ -1032,23 +1056,27 @@ export default function App() {
               {profileOpen && (
                 <div className="crm-modal-enter absolute right-0 mt-1.5 w-52 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xl py-1.5 z-40">
                   <div className="px-3.5 py-2 border-b border-[var(--border-subtle)]">
-                    <p className="text-xs font-bold text-[var(--ink-primary)]">{session.username}</p>
-                    <p className="text-[11px] text-[var(--ink-muted)]">Owner · Single-User Vault</p>
+                    <p className="text-xs font-bold text-[var(--ink-primary)] truncate">{displayName}</p>
+                    <p className="text-[11px] text-[var(--ink-muted)]">{ROLE_LABELS[userRole]} · Vectora AI CRM</p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => selectModule('settings')}
-                    className="w-full px-3.5 py-2 text-left text-xs text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
-                  >
-                    Settings & Backups
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => selectModule('activity-logs')}
-                    className="w-full px-3.5 py-2 text-left text-xs text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
-                  >
-                    Activity Logs
-                  </button>
+                  {allowedSet.has('settings') && (
+                    <button
+                      type="button"
+                      onClick={() => selectModule('settings')}
+                      className="w-full px-3.5 py-2 text-left text-xs text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
+                    >
+                      Settings & Backups
+                    </button>
+                  )}
+                  {allowedSet.has('activity-logs') && (
+                    <button
+                      type="button"
+                      onClick={() => selectModule('activity-logs')}
+                      className="w-full px-3.5 py-2 text-left text-xs text-[var(--ink-primary)] hover:bg-[var(--accent-soft)]"
+                    >
+                      Activity Logs
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => void handleLogout()}
@@ -1130,11 +1158,25 @@ export default function App() {
               onRefreshTrigger={overviewRefresh}
               isEditorial={themeConfig.preset === 'editorial'}
               videoBackdrop={Boolean(themeConfig.videoBackdrop)}
+              role={userRole}
+              displayName={displayName}
+              onAskAi={(prompt) => {
+                setAiDrawerPrompt(prompt || null);
+                setAiDrawerOpen(true);
+              }}
             />
           )}
 
           {activeModule === 'analytics' && (
             <AnalyticsStudioModule onNavigate={selectModule} />
+          )}
+
+          {activeModule === 'ai-os' && (
+            <AiOsWorkspace
+              role={userRole}
+              contextModule={activeModule}
+              onApprovalsChanged={() => setOverviewRefresh((n) => n + 1)}
+            />
           )}
 
           {activeModule === 'reports' && <ReportsModule />}
@@ -1146,18 +1188,15 @@ export default function App() {
           {activeModule === 'contacts' && <ContactsModule />}
           {activeModule === 'clients' && <ClientsModule />}
           {activeModule === 'deals' && <DealsModule />}
+          {activeModule === 'campaigns' && <CampaignsModule />}
           {activeModule === 'projects' && <ProjectsModule />}
           {activeModule === 'services' && <ServicesModule />}
           {activeModule === 'communications' && <CommunicationsModule />}
           {activeModule === 'proposals' && <ProposalsDocumentsModule />}
           {activeModule === 'invoices' && <InvoicesModule />}
           {activeModule === 'tasks' && <TasksMeetingsModule />}
-          {activeModule === 'ai-assistant' && <AiAssistantModule />}
-          {activeModule === 'automation' && (
-            <AutomationCenterModule onOpenN8n={() => selectModule('n8n')} />
-          )}
-          {activeModule === 'n8n' && <N8nIntegrationsModule />}
-          {activeModule === 'api' && <ApiManagementModule />}
+          {activeModule === 'client-requests' && <ClientRequestsModule />}
+          {activeModule === 'team' && <TeamModule role={userRole} />}
           {activeModule === 'content' && <ContentManagementModule />}
           {activeModule === 'knowledge-base' && <KnowledgeBaseModule />}
           {activeModule === 'activity-logs' && <ActivityLogsModule />}
@@ -1343,6 +1382,21 @@ export default function App() {
         open={globalSearchOpen}
         onClose={() => setGlobalSearchOpen(false)}
         onNavigate={selectModule}
+      />
+
+      {/* Central Vectora AI OS Slide-Over Drawer (Ctrl/Cmd + J) */}
+      <GlobalAiDrawer
+        open={aiDrawerOpen}
+        onClose={() => setAiDrawerOpen(false)}
+        contextModule={activeModule}
+        role={userRole}
+        initialPrompt={aiDrawerPrompt}
+        onClearInitialPrompt={() => setAiDrawerPrompt(null)}
+        onOpenWorkspace={() => {
+          setAiDrawerOpen(false);
+          selectModule('ai-os');
+        }}
+        onProposalDecided={() => setOverviewRefresh((n) => n + 1)}
       />
 
       {/* Media Picker Modal */}

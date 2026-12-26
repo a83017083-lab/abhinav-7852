@@ -26,7 +26,11 @@ export const adminUsers = pgTable('admin_users', {
   lastUsedTotpStep: integer('last_used_totp_step'),
   recoveryCodeHashes: jsonb('recovery_code_hashes').$type<string[]>().notNull().default([]),
   bio: text('bio').default(''),
-  title: text('title').default('AI Product Builder & Automation Developer'),
+  title: text('title').default('AI Product Builder'),
+  department: text('department').default(''),
+  phone: text('phone').default(''),
+  isActive: boolean('is_active').notNull().default(true),
+  permissions: jsonb('permissions').$type<string[]>().notNull().default([]),
   avatarUrl: text('avatar_url').default(''),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
@@ -168,6 +172,8 @@ export const leads = pgTable(
     } | null>(),
     convertedClientId: uuid('converted_client_id'),
     mergedIntoLeadId: uuid('merged_into_lead_id'),
+    assignedToId: uuid('assigned_to_id'),
+    assignedToName: text('assigned_to_name').default(''),
     lastContactedAt: timestamp('last_contacted_at', { withTimezone: true }),
     nextFollowUpAt: timestamp('next_follow_up_at', { withTimezone: true }),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
@@ -257,6 +263,8 @@ export const deals = pgTable(
     probability: integer('probability').notNull().default(40),
     expectedCloseDate: timestamp('expected_close_date', { withTimezone: true }),
     nextAction: text('next_action').default(''),
+    assignedToId: uuid('assigned_to_id'),
+    assignedToName: text('assigned_to_name').default(''),
     notes: text('notes').default(''),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -287,6 +295,8 @@ export const projects = pgTable(
     progressPercent: integer('progress_percent').notNull().default(0),
     isPublished: boolean('is_published').notNull().default(false),
     archived: boolean('archived').notNull().default(false),
+    assignedTeamMemberIds: jsonb('assigned_team_member_ids').$type<string[]>().notNull().default([]),
+    leadOwnerName: text('lead_owner_name').default(''),
     notes: text('notes').default(''),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -341,6 +351,12 @@ export const tasks = pgTable(
     clientId: uuid('client_id').references(() => clients.id, { onDelete: 'set null' }),
     projectId: uuid('project_id').references(() => projects.id, { onDelete: 'set null' }),
     leadId: uuid('lead_id').references(() => leads.id, { onDelete: 'set null' }),
+    assignedToId: uuid('assigned_to_id'),
+    assignedToName: text('assigned_to_name').default(''),
+    comments: jsonb('comments')
+      .$type<Array<{ id: string; author: string; body: string; createdAt: string }>>()
+      .notNull()
+      .default([]),
     completedAt: timestamp('completed_at', { withTimezone: true }),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -541,63 +557,8 @@ export const contentDrafts = pgTable(
 );
 
 // =============================================================================
-// 8. N8N AUTOMATION WORKFLOWS, WEBHOOKS, API KEYS & INTEGRATIONS
+// 8. API KEYS & INTEGRATION SETTINGS (Automation & webhook tables removed)
 // =============================================================================
-export const automationWorkflows = pgTable(
-  'automation_workflows',
-  {
-    id: uuid('id').defaultRandom().primaryKey(),
-    name: text('name').notNull(),
-    category: text('category').notNull().default('lead_capture'),
-    description: text('description').default(''),
-    triggerEvent: text('trigger_event').notNull().default('manual'),
-    webhookUrl: text('webhook_url').default(''),
-    httpMethod: text('http_method').notNull().default('POST'), // GET | POST | PUT | PATCH | DELETE
-    headers: jsonb('headers').$type<Record<string, string>>().notNull().default({}),
-    queryParams: jsonb('query_params').$type<Record<string, string>>().notNull().default({}),
-    samplePayload: jsonb('sample_payload').$type<Record<string, unknown>>().notNull().default({}),
-    authType: text('auth_type').notNull().default('none'), // none | bearer_env | header_env | hmac_env
-    authSecretEnvName: text('auth_secret_env_name').default(''),
-    timeoutMs: integer('timeout_ms').notNull().default(8000),
-    retryCount: integer('retry_count').notNull().default(2),
-    isEnabled: boolean('is_enabled').notNull().default(false),
-    connectionStatus: text('connection_status').notNull().default('pending_config'), // pending_config | connected | error | disabled
-    lastTriggeredAt: timestamp('last_triggered_at', { withTimezone: true }),
-    lastStatusCode: integer('last_status_code'),
-    lastError: text('last_error').default(''),
-    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-  },
-  (t) => [index('workflows_trigger_idx').on(t.triggerEvent)]
-);
-
-export const webhookEvents = pgTable(
-  'webhook_events',
-  {
-    id: uuid('id').defaultRandom().primaryKey(),
-    direction: text('direction').notNull().default('outbound'), // inbound | outbound
-    workflowId: uuid('workflow_id').references(() => automationWorkflows.id, { onDelete: 'set null' }),
-    eventType: text('event_type').notNull(),
-    endpoint: text('endpoint').default(''),
-    httpMethod: text('http_method').default('POST'),
-    idempotencyKey: text('idempotency_key'),
-    status: text('status').notNull().default('pending'), // pending | success | failed | retrying
-    statusCode: integer('status_code'),
-    attemptCount: integer('attempt_count').notNull().default(0),
-    requestPayload: jsonb('request_payload').$type<Record<string, unknown>>().notNull().default({}),
-    responseBody: text('response_body').default(''),
-    errorMessage: text('error_message').default(''),
-    durationMs: integer('duration_ms'),
-    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-  },
-  (t) => [
-    uniqueIndex('webhook_events_idempotency_uidx').on(t.idempotencyKey),
-    index('webhook_events_status_idx').on(t.status),
-    index('webhook_events_created_idx').on(t.createdAt),
-  ]
-);
-
 export const apiKeys = pgTable(
   'api_keys',
   {
@@ -605,7 +566,7 @@ export const apiKeys = pgTable(
     name: text('name').notNull(),
     keyPrefix: text('key_prefix').notNull(),
     keyHash: text('key_hash').notNull().unique(),
-    scopes: jsonb('scopes').$type<string[]>().notNull().default(['webhooks:write']),
+    scopes: jsonb('scopes').$type<string[]>().notNull().default(['read']),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     expiresAt: timestamp('expires_at', { withTimezone: true }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
@@ -616,11 +577,11 @@ export const apiKeys = pgTable(
 );
 
 export const integrationSettings = pgTable('integration_settings', {
-  key: text('key').primaryKey(), // e.g., 'n8n', 'smtp', 'whatsapp', 'gemini', 'storage', 'payments'
+  key: text('key').primaryKey(),
   label: text('label').notNull(),
-  category: text('category').notNull().default('automation'),
+  category: text('category').notNull().default('system'),
   isConfigured: boolean('is_configured').notNull().default(false),
-  status: text('status').notNull().default('pending_config'), // pending_config | connected | error | disabled
+  status: text('status').notNull().default('pending_config'),
   envVarsRequired: jsonb('env_vars_required').$type<string[]>().notNull().default([]),
   config: jsonb('config').$type<Record<string, unknown>>().notNull().default({}),
   lastCheckedAt: timestamp('last_checked_at', { withTimezone: true }),
@@ -665,3 +626,255 @@ export const activityLogs = pgTable(
     index('activity_logs_action_idx').on(t.action),
   ]
 );
+
+// =============================================================================
+// 10. TEAM MANAGEMENT, RETAINERS, EXPENSES, CAMPAIGNS & CLIENT REQUESTS
+// =============================================================================
+export const teamMembers = pgTable(
+  'team_members',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    adminUserId: uuid('admin_user_id').references(() => adminUsers.id, { onDelete: 'set null' }),
+    fullName: text('full_name').notNull(),
+    email: text('email').notNull(),
+    phone: text('phone').default(''),
+    role: text('role').notNull().default('team_member'), // owner | account_manager | team_member | finance
+    jobTitle: text('job_title').default(''),
+    department: text('department').default('Delivery'),
+    status: text('status').notNull().default('active'), // active | inactive | on_leave
+    capacityHoursPerWeek: integer('capacity_hours_per_week').notNull().default(40),
+    skills: jsonb('skills').$type<string[]>().notNull().default([]),
+    notes: text('notes').default(''),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('team_members_role_idx').on(t.role), index('team_members_email_idx').on(t.email)]
+);
+
+export const retainers = pgTable(
+  'retainers',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    clientId: uuid('client_id').references(() => clients.id, { onDelete: 'set null' }),
+    title: text('title').notNull(),
+    monthlyAmount: numeric('monthly_amount', { precision: 12, scale: 2 }).notNull().default('0'),
+    currency: text('currency').notNull().default('INR'),
+    billingCycle: text('billing_cycle').notNull().default('monthly'), // monthly | quarterly | annual
+    status: text('status').notNull().default('active'), // active | renewing | paused | cancelled
+    startDate: timestamp('start_date', { withTimezone: true }),
+    renewalDate: timestamp('renewal_date', { withTimezone: true }),
+    includedHours: integer('included_hours').notNull().default(20),
+    usedHours: integer('used_hours').notNull().default(0),
+    notes: text('notes').default(''),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('retainers_status_idx').on(t.status), index('retainers_client_idx').on(t.clientId)]
+);
+
+export const expenses = pgTable(
+  'expenses',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    title: text('title').notNull(),
+    category: text('category').notNull().default('Operations'),
+    vendor: text('vendor').default(''),
+    amount: numeric('amount', { precision: 12, scale: 2 }).notNull().default('0'),
+    currency: text('currency').notNull().default('INR'),
+    incurredAt: timestamp('incurred_at', { withTimezone: true }).defaultNow().notNull(),
+    status: text('status').notNull().default('recorded'), // recorded | approved | reimbursed
+    notes: text('notes').default(''),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('expenses_category_idx').on(t.category), index('expenses_incurred_idx').on(t.incurredAt)]
+);
+
+export const campaigns = pgTable(
+  'campaigns',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    clientId: uuid('client_id').references(() => clients.id, { onDelete: 'set null' }),
+    name: text('name').notNull(),
+    channel: text('channel').notNull().default('Organic'),
+    status: text('status').notNull().default('active'), // planning | active | paused | completed
+    budget: numeric('budget', { precision: 12, scale: 2 }).notNull().default('0'),
+    spend: numeric('spend', { precision: 12, scale: 2 }).notNull().default('0'),
+    currency: text('currency').notNull().default('INR'),
+    leadsGenerated: integer('leads_generated').notNull().default(0),
+    conversions: integer('conversions').notNull().default(0),
+    revenueAttributed: numeric('revenue_attributed', { precision: 12, scale: 2 }).notNull().default('0'),
+    startDate: timestamp('start_date', { withTimezone: true }),
+    endDate: timestamp('end_date', { withTimezone: true }),
+    notes: text('notes').default(''),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('campaigns_status_idx').on(t.status), index('campaigns_client_idx').on(t.clientId)]
+);
+
+export const clientRequests = pgTable(
+  'client_requests',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    ticketCode: text('ticket_code').notNull().unique(),
+    clientId: uuid('client_id').references(() => clients.id, { onDelete: 'set null' }),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    title: text('title').notNull(),
+    description: text('description').default(''),
+    category: text('category').notNull().default('General'),
+    status: text('status').notNull().default('open'), // open | in_progress | waiting_client | resolved | closed
+    priority: text('priority').notNull().default('medium'), // low | medium | high | urgent
+    assignedToId: uuid('assigned_to_id').references(() => teamMembers.id, { onDelete: 'set null' }),
+    assignedToName: text('assigned_to_name').default(''),
+    dueDate: timestamp('due_date', { withTimezone: true }),
+    comments: jsonb('comments')
+      .$type<Array<{ id: string; author: string; role: string; body: string; createdAt: string }>>()
+      .notNull()
+      .default([]),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('client_requests_status_idx').on(t.status),
+    index('client_requests_client_idx').on(t.clientId),
+    index('client_requests_priority_idx').on(t.priority),
+  ]
+);
+
+// =============================================================================
+// 11. CENTRAL AI OPERATING SYSTEM (Identity, Memory, Approvals, Audit)
+// =============================================================================
+export const aiOsConfig = pgTable('ai_os_config', {
+  id: text('id').primaryKey(), // 'primary'
+  assistantName: text('assistant_name').notNull().default('Vectora AI OS'),
+  roleDescription: text('role_description')
+    .notNull()
+    .default('Central CRM Operating Assistant for verified business insights, summaries, and approval-gated action drafts.'),
+  organisationName: text('organisation_name').notNull().default('VECTORA AI'),
+  applicationName: text('application_name').notNull().default('ABHINAV KUMAR — Private CRM & Admin Panel'),
+  ownerName: text('owner_name').notNull().default('Abhinav Kumar'),
+  founderName: text('founder_name').notNull().default('Utkarsh'),
+  coFounderName: text('co_founder_name').notNull().default('Abhinav'),
+  businessFocus: text('business_focus')
+    .notNull()
+    .default('AI systems, software development, AI agents, websites, business solutions and related digital services.'),
+  locationText: text('location_text').notNull().default(''),
+  systemInstructions: text('system_instructions')
+    .notNull()
+    .default('Answer using only verified CRM database records and approved organisational knowledge. Never invent records, revenue figures, or completed actions. Always require explicit approval before any data mutation.'),
+  defaultModel: text('default_model').notNull().default('gemini-helium'),
+  responseStyle: text('response_style').notNull().default('balanced'), // concise | balanced | detailed
+  strictGrounding: boolean('strict_grounding').notNull().default(true),
+  memoryEnabled: boolean('memory_enabled').notNull().default(true),
+  updatedBy: text('updated_by').default('system'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const aiConversations = pgTable(
+  'ai_conversations',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    ownerUsername: text('owner_username').notNull(),
+    ownerRole: text('owner_role').notNull().default('owner'),
+    title: text('title').notNull().default('New conversation'),
+    contextModule: text('context_module').notNull().default('overview'),
+    contextEntityType: text('context_entity_type').default(''),
+    contextEntityId: text('context_entity_id').default(''),
+    isArchived: boolean('is_archived').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('ai_conversations_user_idx').on(t.ownerUsername, t.updatedAt)]
+);
+
+export const aiMessages = pgTable(
+  'ai_messages',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    conversationId: uuid('conversation_id')
+      .notNull()
+      .references(() => aiConversations.id, { onDelete: 'cascade' }),
+    role: text('role').notNull().default('user'), // user | assistant | system
+    content: text('content').notNull(),
+    sources: jsonb('sources')
+      .$type<Array<{ module: string; label: string; count: number }>>()
+      .notNull()
+      .default([]),
+    confidence: text('confidence').notNull().default('verified'), // verified | partial | unverified
+    contextModule: text('context_module').default('overview'),
+    modelUsed: text('model_used').default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('ai_messages_conv_idx').on(t.conversationId, t.createdAt)]
+);
+
+export const aiMemoryItems = pgTable(
+  'ai_memory_items',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    category: text('category').notNull().default('business_knowledge'), // organisation | business_knowledge | documentation | user_preference | approved_instruction
+    title: text('title').notNull(),
+    content: text('content').notNull(),
+    isVerifiedFact: boolean('is_verified_fact').notNull().default(true),
+    scope: text('scope').notNull().default('global'), // global | owner_only | user
+    ownerUsername: text('owner_username').default(''),
+    version: integer('version').notNull().default(1),
+    updatedBy: text('updated_by').default('owner'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('ai_memory_cat_idx').on(t.category), index('ai_memory_scope_idx').on(t.scope)]
+);
+
+export const aiActionProposals = pgTable(
+  'ai_action_proposals',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    conversationId: uuid('conversation_id').references(() => aiConversations.id, { onDelete: 'set null' }),
+    requestedBy: text('requested_by').notNull(),
+    requestedRole: text('requested_role').notNull().default('owner'),
+    actionType: text('action_type').notNull(), // create_lead | create_client | create_task | create_invoice_draft | update_deal_stage | create_client_request | draft_communication | create_note
+    title: text('title').notNull(),
+    summary: text('summary').default(''),
+    affectedEntity: text('affected_entity').default(''),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default({}),
+    status: text('status').notNull().default('pending_approval'), // pending_approval | approved | rejected
+    decisionBy: text('decision_by').default(''),
+    decisionNote: text('decision_note').default(''),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    executionResult: jsonb('execution_result').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('ai_proposals_status_idx').on(t.status, t.createdAt),
+    index('ai_proposals_user_idx').on(t.requestedBy),
+  ]
+);
+
+export const aiAuditLogs = pgTable(
+  'ai_audit_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    actor: text('actor').notNull(),
+    actorRole: text('actor_role').notNull().default('owner'),
+    action: text('action').notNull(), // query | proposal_created | proposal_approved | proposal_rejected | config_updated | memory_updated
+    contextModule: text('context_module').default('overview'),
+    promptSummary: text('prompt_summary').default(''),
+    sourcesUsed: jsonb('sources_used').$type<string[]>().notNull().default([]),
+    groundedStatus: text('grounded_status').default('verified'), // verified | partial | unverified | error
+    modelUsed: text('model_used').default(''),
+    latencyMs: integer('latency_ms').default(0),
+    errorMessage: text('error_message').default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('ai_audit_actor_idx').on(t.actor), index('ai_audit_created_idx').on(t.createdAt)]
+);
+
+

@@ -73,8 +73,6 @@ export interface AnalyticsPayload {
     clientsInRange: number;
     totalPipelineValue: number;
     avgProjectProgress: number;
-    webhookSuccess: number;
-    webhookFailed: number;
   };
   charts: {
     leadsOverTime: TimeSeriesPoint[];

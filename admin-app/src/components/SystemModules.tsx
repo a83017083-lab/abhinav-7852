@@ -36,7 +36,7 @@ export const SettingsModule: React.FC<{
     deals: true,
     tasks: true,
     invoices: true,
-    webhooks: true,
+    requests: true,
     security: true,
   });
   const [notifSaved, setNotifSaved] = useState(false);
@@ -88,7 +88,7 @@ export const SettingsModule: React.FC<{
             { key: 'deals', label: 'Deal Changes' },
             { key: 'tasks', label: 'Task Deadlines' },
             { key: 'invoices', label: 'Payments' },
-            { key: 'webhooks', label: 'Automation Alerts' },
+            { key: 'requests', label: 'Client Requests' },
             { key: 'security', label: 'Security Events' },
           ].map((item) => (
             <label
@@ -180,7 +180,7 @@ export const ActivityLogsModule: React.FC = () => {
       <div className="flex flex-wrap justify-between items-center gap-3">
         <div>
           <h2 className="text-2xl font-bold text-[var(--ink-primary)]">Activity Logs</h2>
-          <p className="text-sm text-[var(--ink-muted)]">Searchable audit trail across logins, CMS updates, CRM operations, API keys, and webhooks.</p>
+          <p className="text-sm text-[var(--ink-muted)]">Searchable audit trail across logins, CMS updates, CRM operations, team accounts, and AI OS actions.</p>
         </div>
         <button type="button" onClick={() => void load()} className="crm-btn-secondary">
           <RefreshCw className="w-3.5 h-3.5" /> Refresh
@@ -207,8 +207,10 @@ export const ActivityLogsModule: React.FC = () => {
           <option value="projects">Projects</option>
           <option value="invoices">Invoices</option>
           <option value="proposals">Proposals</option>
-          <option value="n8n">n8n Webhooks</option>
-          <option value="api">API Keys</option>
+          <option value="campaigns">Campaigns</option>
+          <option value="client-requests">Client Requests</option>
+          <option value="team">Team</option>
+          <option value="ai-os">AI OS</option>
         </select>
         <button type="button" onClick={() => void load()} className="crm-btn-primary crm-btn-sm">Search</button>
       </div>

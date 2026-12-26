@@ -4,7 +4,7 @@ import { adminApiFetch, getApiBaseUrl } from '../api';
 import { formatShortDate } from '../crmTypes';
 import { DateRangeBar, type DatePreset } from './analyticsTypes';
 
-type ReportType = 'leads' | 'sales' | 'revenue' | 'clients' | 'projects' | 'tasks' | 'invoices' | 'automation';
+type ReportType = 'leads' | 'sales' | 'revenue' | 'clients' | 'projects' | 'tasks' | 'invoices';
 
 const REPORT_TABS: Array<{ id: ReportType; label: string; desc: string }> = [
   { id: 'leads', label: 'Leads', desc: 'Lead pipeline, sources, priorities, and stages' },
@@ -14,7 +14,6 @@ const REPORT_TABS: Array<{ id: ReportType; label: string; desc: string }> = [
   { id: 'projects', label: 'Projects', desc: 'Delivery status, budgets, and progress %' },
   { id: 'tasks', label: 'Tasks', desc: 'Action items, completion dates, and priorities' },
   { id: 'invoices', label: 'Invoices', desc: 'Issued invoices, due dates, and payment states' },
-  { id: 'automation', label: 'Automation', desc: 'Webhook executions, HTTP codes, and durations' },
 ];
 
 interface ReportPayload {
@@ -100,7 +99,7 @@ export const ReportsModule: React.FC = () => {
       </div>
 
       {/* Report Type Tabs */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 no-print">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 no-print">
         {REPORT_TABS.map((t) => (
           <button
             key={t.id}

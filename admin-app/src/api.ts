@@ -103,9 +103,14 @@ export function resolveBackendAssetUrl(rawUrl: string): string {
   return `${base}${trimmed.startsWith('/') ? trimmed : `/${trimmed}`}`;
 }
 
+export type AdminSessionRole = 'owner' | 'account_manager' | 'team_member' | 'finance';
+
 export interface StoredAdminSession {
   token: string;
   username: string;
+  displayName?: string;
+  role?: AdminSessionRole;
+  allowedModules?: string[];
   expiresAt: number;
 }
 
@@ -140,10 +145,20 @@ export async function fetchCookieSession(): Promise<StoredAdminSession | null> {
     const data = await adminApiFetch<{
       authenticated: boolean;
       username: string;
+      displayName?: string;
+      role?: AdminSessionRole;
+      allowedModules?: string[];
       expiresAt: number;
     }>('/api/admin/auth/me');
     if (data.authenticated && data.username) {
-      return { token: '', username: data.username, expiresAt: data.expiresAt };
+      return {
+        token: '',
+        username: data.username,
+        displayName: data.displayName || data.username,
+        role: data.role || 'owner',
+        allowedModules: data.allowedModules,
+        expiresAt: data.expiresAt,
+      };
     }
     return null;
   } catch {

@@ -1,6 +1,16 @@
+export type CrmRole = 'owner' | 'account_manager' | 'team_member' | 'finance';
+
+export const ROLE_LABELS: Record<CrmRole, string> = {
+  owner: 'Owner',
+  account_manager: 'Account Manager',
+  team_member: 'Team Member',
+  finance: 'Finance',
+};
+
 export type AdminModuleId =
   | 'overview'
   | 'analytics'
+  | 'ai-os'
   | 'portfolio-cms'
   | 'leads'
   | 'contacts'
@@ -8,47 +18,48 @@ export type AdminModuleId =
   | 'deals'
   | 'projects'
   | 'services'
-  | 'communications'
-  | 'ai-assistant'
-  | 'automation'
-  | 'n8n'
-  | 'api'
-  | 'content'
   | 'proposals'
   | 'invoices'
   | 'tasks'
+  | 'client-requests'
+  | 'campaigns'
+  | 'team'
+  | 'communications'
+  | 'content'
   | 'knowledge-base'
   | 'media'
   | 'reports'
   | 'settings'
   | 'activity-logs';
 
+export type NavGroupId = 'Workspace' | 'CRM & Sales' | 'Delivery' | 'AI & Intelligence' | 'System';
+
 export interface NavItemDef {
   id: AdminModuleId;
   label: string;
-  group: 'Workspace' | 'CRM & Sales' | 'Delivery' | 'AI & Automation' | 'System';
+  group: NavGroupId;
 }
 
 export const ADMIN_NAV_ITEMS: NavItemDef[] = [
   { id: 'overview', label: 'Overview', group: 'Workspace' },
   { id: 'analytics', label: 'Analytics Studio', group: 'Workspace' },
+  { id: 'ai-os', label: 'AI Operating System', group: 'AI & Intelligence' },
   { id: 'portfolio-cms', label: 'Portfolio CMS', group: 'Workspace' },
   { id: 'leads', label: 'Lead Management', group: 'CRM & Sales' },
   { id: 'contacts', label: 'Contacts', group: 'CRM & Sales' },
   { id: 'clients', label: 'Clients', group: 'CRM & Sales' },
   { id: 'deals', label: 'Deals & Pipeline', group: 'CRM & Sales' },
+  { id: 'campaigns', label: 'Campaigns', group: 'CRM & Sales' },
   { id: 'projects', label: 'Projects', group: 'Delivery' },
   { id: 'services', label: 'Services', group: 'Delivery' },
   { id: 'proposals', label: 'Proposals & Documents', group: 'Delivery' },
-  { id: 'invoices', label: 'Invoices & Payments', group: 'Delivery' },
-  { id: 'tasks', label: 'Tasks & Reminders', group: 'Delivery' },
-  { id: 'communications', label: 'Communication Center', group: 'AI & Automation' },
-  { id: 'ai-assistant', label: 'AI Assistant', group: 'AI & Automation' },
-  { id: 'automation', label: 'Automation Center', group: 'AI & Automation' },
-  { id: 'n8n', label: 'n8n Integrations', group: 'AI & Automation' },
-  { id: 'api', label: 'API Management', group: 'AI & Automation' },
-  { id: 'content', label: 'Content Management', group: 'AI & Automation' },
-  { id: 'knowledge-base', label: 'Knowledge Base', group: 'AI & Automation' },
+  { id: 'invoices', label: 'Finance & Invoices', group: 'Delivery' },
+  { id: 'tasks', label: 'Tasks & Meetings', group: 'Delivery' },
+  { id: 'client-requests', label: 'Client Requests', group: 'Delivery' },
+  { id: 'team', label: 'Team Management', group: 'System' },
+  { id: 'communications', label: 'Communication Center', group: 'AI & Intelligence' },
+  { id: 'content', label: 'Content Management', group: 'AI & Intelligence' },
+  { id: 'knowledge-base', label: 'Knowledge Base', group: 'AI & Intelligence' },
   { id: 'media', label: 'Files & Media', group: 'System' },
   { id: 'reports', label: 'Reports & Exports', group: 'System' },
   { id: 'settings', label: 'Settings', group: 'System' },
@@ -107,6 +118,8 @@ export interface LeadRecord {
     evaluatedAt?: string;
     reviewedByOwner?: boolean;
   } | null;
+  assignedToId?: string | null;
+  assignedToName?: string;
   convertedClientId?: string | null;
   lastContactedAt?: string | null;
   nextFollowUpAt?: string | null;
@@ -167,6 +180,8 @@ export interface DealRecord {
   stage: string;
   probability: number;
   expectedCloseDate?: string | null;
+  assignedToId?: string | null;
+  assignedToName?: string;
   nextAction: string;
   notes: string;
   createdAt: string;
@@ -185,6 +200,8 @@ export interface CrmProjectRecord {
   status: string;
   priority: string;
   progressPercent: number;
+  assignedTeamMemberIds?: string[];
+  leadOwnerName?: string;
   archived: boolean;
   notes: string;
   createdAt: string;
@@ -216,6 +233,13 @@ export interface ServiceRecord {
   displayOrder: number;
 }
 
+export interface TaskCommentRecord {
+  id: string;
+  author: string;
+  body: string;
+  createdAt: string;
+}
+
 export interface TaskRecord {
   id: string;
   title: string;
@@ -223,6 +247,9 @@ export interface TaskRecord {
   status: 'todo' | 'in_progress' | 'completed' | 'cancelled';
   priority: 'low' | 'medium' | 'high' | 'urgent';
   dueDate?: string | null;
+  assignedToId?: string | null;
+  assignedToName?: string;
+  comments?: TaskCommentRecord[];
   clientId?: string | null;
   projectId?: string | null;
   leadId?: string | null;
@@ -342,51 +369,216 @@ export interface ContentDraftRecord {
   updatedAt: string;
 }
 
-export interface WorkflowRecord {
+export interface TeamDirectoryItem {
   id: string;
-  name: string;
-  category: string;
-  description: string;
-  triggerEvent: string;
-  webhookUrl: string;
-  httpMethod: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-  headers: Record<string, string>;
-  queryParams: Record<string, string>;
-  authType: 'none' | 'bearer_env' | 'header_env' | 'hmac_env';
-  authSecretEnvName: string;
-  timeoutMs: number;
-  retryCount: number;
-  isEnabled: boolean;
-  connectionStatus: string;
-  lastTriggeredAt?: string | null;
-  lastStatusCode?: number | null;
-  lastError?: string;
-}
-
-export interface WebhookEventRecord {
-  id: string;
-  direction: string;
-  eventType: string;
-  endpoint: string;
-  httpMethod: string;
+  fullName: string;
+  role: CrmRole;
+  jobTitle: string;
   status: string;
-  statusCode?: number | null;
-  attemptCount: number;
-  durationMs?: number | null;
-  errorMessage: string;
-  responseBody: string;
+}
+
+export interface TeamMemberRecord {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  role: CrmRole;
+  jobTitle: string;
+  department: string;
+  status: 'active' | 'inactive' | 'on_leave';
+  capacityHoursPerWeek: number;
+  skills: string[];
+  notes: string;
+  workload?: {
+    openTasks: number;
+    completedTasks: number;
+    activeProjects: number;
+    openRequests: number;
+  };
   createdAt: string;
 }
 
-export interface ApiKeyRecord {
+export interface TeamAccountRecord {
   id: string;
-  name: string;
-  keyPrefix: string;
-  scopes: string[];
-  lastUsedAt?: string | null;
-  expiresAt?: string | null;
-  revokedAt?: string | null;
+  username: string;
+  email?: string | null;
+  displayName: string;
+  role: CrmRole;
+  department: string;
+  phone?: string;
+  isActive: boolean;
   createdAt: string;
+}
+
+export interface RetainerRecord {
+  id: string;
+  clientId?: string | null;
+  title: string;
+  monthlyAmount: string;
+  currency: 'INR' | 'USD';
+  billingCycle: 'monthly' | 'quarterly' | 'annual';
+  status: 'active' | 'renewing' | 'paused' | 'cancelled';
+  startDate?: string | null;
+  renewalDate?: string | null;
+  includedHours: number;
+  usedHours: number;
+  notes: string;
+  createdAt: string;
+}
+
+export interface ExpenseRecord {
+  id: string;
+  title: string;
+  category: string;
+  vendor: string;
+  amount: string;
+  currency: 'INR' | 'USD';
+  incurredAt: string;
+  status: 'recorded' | 'approved' | 'reimbursed';
+  notes: string;
+  createdAt: string;
+}
+
+export interface CampaignRecord {
+  id: string;
+  clientId?: string | null;
+  name: string;
+  channel: string;
+  status: 'planning' | 'active' | 'paused' | 'completed';
+  budget: string;
+  spend: string;
+  currency: 'INR' | 'USD';
+  leadsGenerated: number;
+  conversions: number;
+  revenueAttributed: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  notes: string;
+  createdAt: string;
+}
+
+export interface ClientRequestComment {
+  id: string;
+  author: string;
+  role: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface ClientRequestRecord {
+  id: string;
+  ticketCode: string;
+  clientId?: string | null;
+  projectId?: string | null;
+  title: string;
+  description: string;
+  category: string;
+  status: 'open' | 'in_progress' | 'waiting_client' | 'resolved' | 'closed';
+  priority: 'low' | 'medium' | 'high' | 'urgent';
+  assignedToId?: string | null;
+  assignedToName: string;
+  dueDate?: string | null;
+  comments: ClientRequestComment[];
+  createdAt: string;
+}
+
+export interface AiOsConfig {
+  assistantName: string;
+  roleDescription: string;
+  organisationName: string;
+  applicationName: string;
+  ownerName: string;
+  founderName: string;
+  coFounderName: string;
+  businessFocus: string;
+  locationText: string;
+  systemInstructions: string;
+  defaultModel: 'gemini-helium' | 'gemini-4-neon' | 'gemini-3.5-flash-lite';
+  responseStyle: 'concise' | 'balanced' | 'detailed';
+  strictGrounding: boolean;
+  memoryEnabled: boolean;
+}
+
+export interface AiConversation {
+  id: string;
+  ownerUsername: string;
+  ownerRole: CrmRole;
+  title: string;
+  contextModule: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiSourceChip {
+  module: string;
+  label: string;
+  count: number;
+}
+
+export interface AiMessage {
+  id: string;
+  conversationId: string;
+  role: 'user' | 'assistant';
+  content: string;
+  sources: AiSourceChip[];
+  confidence: 'verified' | 'partial' | 'unverified';
+  contextModule: string;
+  modelUsed: string;
+  createdAt: string;
+}
+
+export interface AiActionProposal {
+  id: string;
+  conversationId?: string | null;
+  requestedBy: string;
+  requestedRole: CrmRole;
+  actionType: string;
+  title: string;
+  summary: string;
+  affectedEntity: string;
+  payload: Record<string, unknown>;
+  status: 'pending_approval' | 'approved' | 'rejected';
+  decisionBy?: string | null;
+  decisionNote?: string | null;
+  decidedAt?: string | null;
+  executionResult?: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+export interface AiMemoryItem {
+  id: string;
+  category: 'organisation' | 'business_knowledge' | 'documentation' | 'user_preference' | 'approved_instruction';
+  title: string;
+  content: string;
+  isVerifiedFact: boolean;
+  scope: 'global' | 'owner_only' | 'user';
+  ownerUsername: string;
+  version: number;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface AiAuditLog {
+  id: string;
+  actor: string;
+  actorRole: string;
+  action: string;
+  contextModule: string;
+  promptSummary: string;
+  sourcesUsed: string[];
+  groundedStatus: string;
+  modelUsed: string;
+  latencyMs: number;
+  errorMessage: string;
+  createdAt: string;
+}
+
+export interface AiInsightsPayload {
+  doFirst: Array<{ title: string; detail: string; module: AdminModuleId; severity: 'urgent' | 'high' | 'medium' }>;
+  goingWell: Array<{ title: string; detail: string; module: AdminModuleId }>;
+  pendingApprovalsCount: number;
+  role: CrmRole;
+  geminiConfigured: boolean;
 }
 
 export interface IntegrationStatusItem {
@@ -423,6 +615,7 @@ export interface NotificationItem {
 }
 
 export interface DashboardOverviewData {
+  role?: CrmRole;
   stats: {
     totalLeads: number;
     newLeads: number;
@@ -431,28 +624,36 @@ export interface DashboardOverviewData {
     totalClients: number;
     totalProjects: number;
     activeProjects: number;
+    completedProjects?: number;
     pendingProposals: number;
     pendingInvoices: number;
+    overdueInvoices?: number;
+    monthlyRevenue?: number;
+    monthlyExpenses?: number;
+    retainerMrr?: number;
     upcomingMeetings: number;
     pendingTasks: number;
     totalDeals: number;
     totalPipelineValue: number;
+    openClientRequests?: number;
+    activeCampaigns?: number;
+    teamMembersCount?: number;
+    pendingApprovals?: number;
     unreadNotifications: number;
   };
   pipelineCounts: Record<string, number>;
   recentInquiries: LeadRecord[];
   recentActivities: ActivityLogItem[];
   latestCommunications: CommunicationRecord[];
-  workflows: Array<{
+  pendingProposals?: AiActionProposal[];
+  teamWorkload?: Array<{
     id: string;
-    name: string;
-    triggerEvent: string;
-    isEnabled: boolean;
-    connectionStatus: string;
-    lastTriggeredAt?: string | null;
-    lastStatusCode?: number | null;
+    fullName: string;
+    role: string;
+    jobTitle: string;
+    openTasks: number;
+    activeProjects: number;
   }>;
-  recentWebhookEvents: WebhookEventRecord[];
   integrations: IntegrationStatusItem[];
 }
 

@@ -394,8 +394,8 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({
 }) => {
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-4xl max-h-[88vh] rounded-3xl border border-[var(--border-strong)] bg-[var(--bg-page)] overflow-hidden flex flex-col shadow-2xl">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto">
+      <div className="w-full max-w-4xl max-h-[88dvh] my-4 sm:my-auto rounded-3xl border border-[var(--border-strong)] bg-[var(--bg-page)] overflow-hidden flex flex-col shadow-2xl">
         <div className="px-5 py-4 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-3">
           <div>
             <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--accent-gold)]">

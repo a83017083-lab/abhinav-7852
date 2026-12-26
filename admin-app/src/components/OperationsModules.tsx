@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Calendar, CheckCircle2, FileText, Folder, Plus, Printer, Trash2, X } from 'lucide-react';
+import { Calendar, CheckCircle2, FileText, Folder, MessageSquare, Plus, Printer, Trash2, X } from 'lucide-react';
 import { adminApiFetch } from '../api';
 import {
   formatMoney,
@@ -8,11 +8,14 @@ import {
   type CommunicationRecord,
   type DocumentRecord,
   type EmailTemplateRecord,
+  type ExpenseRecord,
   type InvoiceItemRecord,
   type InvoiceRecord,
   type MeetingRecord,
   type ProposalRecord,
+  type RetainerRecord,
   type TaskRecord,
+  type TeamDirectoryItem,
 } from '../crmTypes';
 
 // =============================================================================
@@ -321,7 +324,7 @@ export const ProposalsDocumentsModule: React.FC = () => {
       )}
 
       {showModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4 no-print">
+        <div className="crm-backdrop-fade fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto no-print">
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -332,7 +335,7 @@ export const ProposalsDocumentsModule: React.FC = () => {
               setProposals((p) => [r.proposal, ...p]);
               setShowModal(false);
             }}
-            className="crm-card max-w-lg w-full p-6 space-y-3"
+            className="crm-card crm-modal-enter max-w-lg w-full max-h-[88dvh] overflow-y-auto my-4 sm:my-auto p-5 sm:p-6 space-y-3"
           >
             <div className="flex justify-between items-center"><h3 className="text-lg font-bold">New Proposal</h3><button type="button" onClick={() => setShowModal(false)}><X className="w-5 h-5 text-[var(--ink-muted)]" /></button></div>
             <div className="min-w-0"><label className="crm-label">Proposal Title *</label><input required className="crm-input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></div>
@@ -353,26 +356,76 @@ export const ProposalsDocumentsModule: React.FC = () => {
 };
 
 // =============================================================================
-// INVOICES & PAYMENTS (Explicit owner verification required before Paid)
+// FINANCE & INVOICES (Invoices + Retainers + Expenses + Summary Strip)
 // =============================================================================
 export const InvoicesModule: React.FC = () => {
+  const [financeTab, setFinanceTab] = useState<'invoices' | 'retainers' | 'expenses'>('invoices');
   const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
+  const [retainers, setRetainers] = useState<RetainerRecord[]>([]);
+  const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
   const [showModal, setShowModal] = useState(false);
+  const [showRetainerModal, setShowRetainerModal] = useState(false);
+  const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [printInv, setPrintInv] = useState<InvoiceRecord | null>(null);
   const [currency, setCurrency] = useState<'INR' | 'USD'>('INR');
   const [taxRate, setTaxRate] = useState(18);
   const [dueDate, setDueDate] = useState('');
   const [items, setItems] = useState<InvoiceItemRecord[]>([{ description: '', quantity: 1, unitPrice: 0 }]);
 
+  const [retainerForm, setRetainerForm] = useState({
+    title: '',
+    monthlyAmount: 0,
+    currency: 'INR' as 'INR' | 'USD',
+    billingCycle: 'monthly' as RetainerRecord['billingCycle'],
+    status: 'active' as RetainerRecord['status'],
+    includedHours: 20,
+    usedHours: 0,
+    renewalDate: '',
+    notes: '',
+  });
+
+  const [expenseForm, setExpenseForm] = useState({
+    title: '',
+    category: 'Software',
+    vendor: '',
+    amount: 0,
+    currency: 'INR' as 'INR' | 'USD',
+    incurredAt: new Date().toISOString().slice(0, 10),
+    status: 'recorded' as ExpenseRecord['status'],
+    notes: '',
+  });
+
   const load = async () => {
-    const d = await adminApiFetch<{ invoices: InvoiceRecord[] }>('/api/v1/invoices');
-    setInvoices(d.invoices);
+    const [invRes, retRes, expRes] = await Promise.all([
+      adminApiFetch<{ invoices: InvoiceRecord[] }>('/api/v1/invoices'),
+      adminApiFetch<{ retainers: RetainerRecord[] }>('/api/v1/retainers').catch(() => ({ retainers: [] })),
+      adminApiFetch<{ expenses: ExpenseRecord[] }>('/api/v1/expenses').catch(() => ({ expenses: [] })),
+    ]);
+    setInvoices(invRes.invoices);
+    setRetainers(retRes.retainers);
+    setExpenses(expRes.expenses);
   };
   useEffect(() => { void load(); }, []);
 
   const previewSubtotal = items.reduce((s, it) => s + (Number(it.quantity) || 0) * (Number(it.unitPrice) || 0), 0);
   const previewTax = (previewSubtotal * taxRate) / 100;
   const previewTotal = previewSubtotal + previewTax;
+
+  const isOverdue = (inv: InvoiceRecord) =>
+    inv.paymentStatus !== 'paid' && inv.dueDate ? new Date(inv.dueDate).getTime() < Date.now() : false;
+
+  const paidRevenue = invoices
+    .filter((i) => i.paymentStatus === 'paid')
+    .reduce((s, i) => s + (Number(i.total) || 0), 0);
+  const pendingTotal = invoices
+    .filter((i) => i.paymentStatus !== 'paid')
+    .reduce((s, i) => s + (Number(i.total) || 0), 0);
+  const overdueCount = invoices.filter(isOverdue).length;
+  const activeRetainerMrr = retainers
+    .filter((r) => r.status === 'active' || r.status === 'renewing')
+    .reduce((s, r) => s + (Number(r.monthlyAmount) || 0), 0);
+  const totalExpenses = expenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+  const netProfit = paidRevenue - totalExpenses;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -390,14 +443,84 @@ export const InvoicesModule: React.FC = () => {
     setItems([{ description: '', quantity: 1, unitPrice: 0 }]);
   };
 
+  const submitRetainer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const r = await adminApiFetch<{ retainer: RetainerRecord }>('/api/v1/retainers', {
+      method: 'POST',
+      body: { ...retainerForm, renewalDate: retainerForm.renewalDate || null },
+    });
+    setRetainers((p) => [r.retainer, ...p]);
+    setRetainerForm({ title: '', monthlyAmount: 0, currency: 'INR', billingCycle: 'monthly', status: 'active', includedHours: 20, usedHours: 0, renewalDate: '', notes: '' });
+    setShowRetainerModal(false);
+  };
+
+  const submitExpense = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const r = await adminApiFetch<{ expense: ExpenseRecord }>('/api/v1/expenses', {
+      method: 'POST',
+      body: expenseForm,
+    });
+    setExpenses((p) => [r.expense, ...p]);
+    setExpenseForm({ title: '', category: 'Software', vendor: '', amount: 0, currency: 'INR', incurredAt: new Date().toISOString().slice(0, 10), status: 'recorded', notes: '' });
+    setShowExpenseModal(false);
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap justify-between items-center gap-3 no-print">
         <div>
-          <h2 className="text-2xl font-bold text-[var(--ink-primary)]">Invoices & Payments</h2>
-          <p className="text-sm text-[var(--ink-muted)]">Invoices start as drafts and never mark themselves paid without explicit owner verification.</p>
+          <h2 className="text-2xl font-bold text-[var(--ink-primary)]">Finance & Invoices</h2>
+          <p className="text-sm text-[var(--ink-muted)]">Invoices, recurring retainers, and expenses. Payments never mark paid without explicit owner verification.</p>
         </div>
-        <button type="button" onClick={() => setShowModal(true)} className="crm-btn-primary"><Plus className="w-3.5 h-3.5" /> New Invoice</button>
+        <div className="flex flex-wrap items-center gap-2">
+          {financeTab === 'invoices' && (
+            <button type="button" onClick={() => setShowModal(true)} className="crm-btn-primary"><Plus className="w-3.5 h-3.5" /> New Invoice</button>
+          )}
+          {financeTab === 'retainers' && (
+            <button type="button" onClick={() => setShowRetainerModal(true)} className="crm-btn-primary"><Plus className="w-3.5 h-3.5" /> New Retainer</button>
+          )}
+          {financeTab === 'expenses' && (
+            <button type="button" onClick={() => setShowExpenseModal(true)} className="crm-btn-primary"><Plus className="w-3.5 h-3.5" /> Log Expense</button>
+          )}
+        </div>
+      </div>
+
+      {/* Finance Summary Strip */}
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 no-print">
+        <div className="crm-card p-3.5">
+          <p className="text-[10px] font-mono uppercase text-[var(--ink-muted)]">Paid Revenue</p>
+          <p className="text-lg font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400 mt-1">{formatMoney(paidRevenue, 'INR')}</p>
+        </div>
+        <div className="crm-card p-3.5">
+          <p className="text-[10px] font-mono uppercase text-[var(--ink-muted)]">Pending / Overdue</p>
+          <p className="text-lg font-extrabold tabular-nums text-amber-700 dark:text-amber-400 mt-1">{formatMoney(pendingTotal, 'INR')}</p>
+          {overdueCount > 0 && <p className="text-[10px] font-mono text-rose-600 font-bold">{overdueCount} overdue</p>}
+        </div>
+        <div className="crm-card p-3.5">
+          <p className="text-[10px] font-mono uppercase text-[var(--ink-muted)]">Active Retainer MRR</p>
+          <p className="text-lg font-extrabold tabular-nums text-[var(--accent)] mt-1">{formatMoney(activeRetainerMrr, 'INR')}</p>
+        </div>
+        <div className="crm-card p-3.5">
+          <p className="text-[10px] font-mono uppercase text-[var(--ink-muted)]">Expenses</p>
+          <p className="text-lg font-extrabold tabular-nums text-[var(--ink-primary)] mt-1">{formatMoney(totalExpenses, 'INR')}</p>
+        </div>
+        <div className="crm-card p-3.5 col-span-2 md:col-span-1">
+          <p className="text-[10px] font-mono uppercase text-[var(--ink-muted)]">Net Profit</p>
+          <p className={`text-lg font-extrabold tabular-nums mt-1 ${netProfit >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600'}`}>{formatMoney(netProfit, 'INR')}</p>
+        </div>
+      </div>
+
+      {/* Sub-tabs */}
+      <div className="flex flex-wrap gap-2 no-print">
+        <button type="button" onClick={() => setFinanceTab('invoices')} className={financeTab === 'invoices' ? 'crm-btn-primary crm-btn-sm' : 'crm-btn-secondary crm-btn-sm'}>
+          Invoices ({invoices.length}){overdueCount > 0 ? ` · ${overdueCount} overdue` : ''}
+        </button>
+        <button type="button" onClick={() => setFinanceTab('retainers')} className={financeTab === 'retainers' ? 'crm-btn-primary crm-btn-sm' : 'crm-btn-secondary crm-btn-sm'}>
+          Retainers ({retainers.length})
+        </button>
+        <button type="button" onClick={() => setFinanceTab('expenses')} className={financeTab === 'expenses' ? 'crm-btn-primary crm-btn-sm' : 'crm-btn-secondary crm-btn-sm'}>
+          Expenses ({expenses.length})
+        </button>
       </div>
 
       {printInv && (
@@ -434,49 +557,134 @@ export const InvoicesModule: React.FC = () => {
         </div>
       )}
 
-      <div className="crm-card overflow-x-auto no-print">
-        {invoices.length === 0 ? (
-          <p className="p-10 text-center text-sm text-[var(--ink-muted)]">No invoices created yet.</p>
-        ) : (
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[var(--bg-page)] border-b border-[var(--border-subtle)] text-[var(--ink-muted)]">
-              <tr><th className="p-3">Invoice #</th><th className="p-3">Total</th><th className="p-3">Due</th><th className="p-3">Status</th><th className="p-3 text-right">Actions</th></tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border-subtle)]">
-              {invoices.map((inv) => (
-                <tr key={inv.id}>
-                  <td className="p-3 font-mono font-semibold">{inv.invoiceNumber}</td>
-                  <td className="p-3 font-mono font-bold tabular-nums">{formatMoney(inv.total, inv.currency)}</td>
-                  <td className="p-3 font-mono text-[var(--ink-muted)]">{formatShortDate(inv.dueDate)}</td>
-                  <td className={`p-3 font-mono uppercase text-[10px] font-semibold ${statusColorClass(inv.paymentStatus)}`}>{inv.paymentStatus.replace('_', ' ')}</td>
-                  <td className="p-3 text-right space-x-2">
-                    <button type="button" onClick={() => setPrintInv(inv)} className="text-[var(--accent)] hover:underline">PDF</button>
-                    {inv.paymentStatus !== 'paid' && (
+      {financeTab === 'invoices' && (
+        <div className="crm-card overflow-x-auto no-print">
+          {invoices.length === 0 ? (
+            <p className="p-10 text-center text-sm text-[var(--ink-muted)]">No invoices created yet.</p>
+          ) : (
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[var(--bg-page)] border-b border-[var(--border-subtle)] text-[var(--ink-muted)]">
+                <tr><th className="p-3">Invoice #</th><th className="p-3">Total</th><th className="p-3">Due</th><th className="p-3">Status</th><th className="p-3 text-right">Actions</th></tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {invoices.map((inv) => {
+                  const overdue = isOverdue(inv);
+                  return (
+                    <tr key={inv.id}>
+                      <td className="p-3 font-mono font-semibold">{inv.invoiceNumber}</td>
+                      <td className="p-3 font-mono font-bold tabular-nums">{formatMoney(inv.total, inv.currency)}</td>
+                      <td className={`p-3 font-mono ${overdue ? 'text-rose-600 font-bold' : 'text-[var(--ink-muted)]'}`}>
+                        {formatShortDate(inv.dueDate)}{overdue ? ' · OVERDUE' : ''}
+                      </td>
+                      <td className={`p-3 font-mono uppercase text-[10px] font-semibold ${overdue ? 'text-rose-600' : statusColorClass(inv.paymentStatus)}`}>
+                        {inv.paymentStatus.replace('_', ' ')}
+                      </td>
+                      <td className="p-3 text-right space-x-2 whitespace-nowrap">
+                        <button type="button" onClick={() => setPrintInv(inv)} className="text-[var(--accent)] hover:underline">PDF</button>
+                        {inv.paymentStatus !== 'paid' && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const r = await adminApiFetch<{ invoice: InvoiceRecord }>(`/api/v1/invoices/${inv.id}`, {
+                                method: 'PATCH',
+                                body: { paymentStatus: 'paid', verifiedByOwner: true },
+                              });
+                              setInvoices((prev) => prev.map((x) => (x.id === inv.id ? { ...x, ...r.invoice } : x)));
+                            }}
+                            className="text-emerald-600 hover:underline font-medium"
+                          >
+                            Mark Paid (Verified)
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+
+      {financeTab === 'retainers' && (
+        <div className="crm-card overflow-x-auto no-print">
+          {retainers.length === 0 ? (
+            <p className="p-10 text-center text-sm text-[var(--ink-muted)]">No recurring retainers yet. Click &ldquo;New Retainer&rdquo; to track monthly recurring revenue.</p>
+          ) : (
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[var(--bg-page)] border-b border-[var(--border-subtle)] text-[var(--ink-muted)]">
+                <tr><th className="p-3">Retainer</th><th className="p-3">Amount</th><th className="p-3">Cycle</th><th className="p-3">Hours Used</th><th className="p-3">Renewal</th><th className="p-3">Status</th><th className="p-3 text-right">Actions</th></tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {retainers.map((r) => (
+                  <tr key={r.id}>
+                    <td className="p-3 font-semibold text-[var(--ink-primary)]">{r.title}</td>
+                    <td className="p-3 font-mono font-bold tabular-nums">{formatMoney(r.monthlyAmount, r.currency)}</td>
+                    <td className="p-3 capitalize">{r.billingCycle}</td>
+                    <td className="p-3 font-mono">{r.usedHours}/{r.includedHours}h</td>
+                    <td className="p-3 font-mono text-[var(--ink-muted)]">{formatShortDate(r.renewalDate)}</td>
+                    <td className={`p-3 font-mono uppercase text-[10px] font-semibold ${statusColorClass(r.status)}`}>{r.status}</td>
+                    <td className="p-3 text-right">
                       <button
                         type="button"
                         onClick={async () => {
-                          const r = await adminApiFetch<{ invoice: InvoiceRecord }>(`/api/v1/invoices/${inv.id}`, {
-                            method: 'PATCH',
-                            body: { paymentStatus: 'paid', verifiedByOwner: true },
-                          });
-                          setInvoices((prev) => prev.map((x) => (x.id === inv.id ? { ...x, ...r.invoice } : x)));
+                          await adminApiFetch(`/api/v1/retainers/${r.id}`, { method: 'DELETE' });
+                          setRetainers((p) => p.filter((x) => x.id !== r.id));
                         }}
-                        className="text-emerald-600 hover:underline font-medium"
+                        className="text-rose-500 hover:underline"
                       >
-                        Mark Paid (Verified)
+                        Delete
                       </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+
+      {financeTab === 'expenses' && (
+        <div className="crm-card overflow-x-auto no-print">
+          {expenses.length === 0 ? (
+            <p className="p-10 text-center text-sm text-[var(--ink-muted)]">No expenses logged yet.</p>
+          ) : (
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[var(--bg-page)] border-b border-[var(--border-subtle)] text-[var(--ink-muted)]">
+                <tr><th className="p-3">Expense</th><th className="p-3">Category</th><th className="p-3">Vendor</th><th className="p-3">Amount</th><th className="p-3">Date</th><th className="p-3">Status</th><th className="p-3 text-right">Actions</th></tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {expenses.map((ex) => (
+                  <tr key={ex.id}>
+                    <td className="p-3 font-semibold text-[var(--ink-primary)]">{ex.title}</td>
+                    <td className="p-3">{ex.category}</td>
+                    <td className="p-3 text-[var(--ink-muted)]">{ex.vendor || '—'}</td>
+                    <td className="p-3 font-mono font-bold tabular-nums">{formatMoney(ex.amount, ex.currency)}</td>
+                    <td className="p-3 font-mono text-[var(--ink-muted)]">{formatShortDate(ex.incurredAt)}</td>
+                    <td className={`p-3 font-mono uppercase text-[10px] font-semibold ${statusColorClass(ex.status)}`}>{ex.status}</td>
+                    <td className="p-3 text-right">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await adminApiFetch(`/api/v1/expenses/${ex.id}`, { method: 'DELETE' });
+                          setExpenses((p) => p.filter((x) => x.id !== ex.id));
+                        }}
+                        className="text-rose-500 hover:underline"
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
 
       {showModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4 no-print">
-          <form onSubmit={submit} className="crm-card max-w-xl w-full p-6 space-y-4">
+        <div className="crm-backdrop-fade fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto no-print">
+          <form onSubmit={submit} className="crm-card crm-modal-enter max-w-xl w-full max-h-[88dvh] overflow-y-auto my-4 sm:my-auto p-5 sm:p-6 space-y-4">
             <div className="flex justify-between items-center"><h3 className="text-lg font-bold">New Invoice</h3><button type="button" onClick={() => setShowModal(false)}><X className="w-5 h-5 text-[var(--ink-muted)]" /></button></div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
               <div className="min-w-0"><label className="crm-label">Currency</label><select className="crm-input" value={currency} onChange={(e) => setCurrency(e.target.value as 'INR' | 'USD')}><option value="INR">INR</option><option value="USD">USD</option></select></div>
@@ -516,20 +724,61 @@ export const InvoicesModule: React.FC = () => {
           </form>
         </div>
       )}
+
+      {showRetainerModal && (
+        <div className="crm-backdrop-fade fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto no-print">
+          <form onSubmit={submitRetainer} className="crm-card crm-modal-enter max-w-lg w-full max-h-[88dvh] overflow-y-auto my-4 sm:my-auto p-5 sm:p-6 space-y-3">
+            <div className="flex justify-between items-center"><h3 className="text-lg font-bold">New Retainer</h3><button type="button" onClick={() => setShowRetainerModal(false)}><X className="w-5 h-5 text-[var(--ink-muted)]" /></button></div>
+            <div className="min-w-0"><label className="crm-label">Retainer Title *</label><input required className="crm-input" value={retainerForm.title} onChange={(e) => setRetainerForm({ ...retainerForm, title: e.target.value })} /></div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-end">
+              <div className="min-w-0"><label className="crm-label">Monthly Amount</label><input type="number" min={0} className="crm-input" value={retainerForm.monthlyAmount} onChange={(e) => setRetainerForm({ ...retainerForm, monthlyAmount: Number(e.target.value) })} /></div>
+              <div className="min-w-0"><label className="crm-label">Currency</label><select className="crm-input" value={retainerForm.currency} onChange={(e) => setRetainerForm({ ...retainerForm, currency: e.target.value as 'INR' | 'USD' })}><option value="INR">INR</option><option value="USD">USD</option></select></div>
+              <div className="min-w-0"><label className="crm-label">Billing Cycle</label><select className="crm-input" value={retainerForm.billingCycle} onChange={(e) => setRetainerForm({ ...retainerForm, billingCycle: e.target.value as RetainerRecord['billingCycle'] })}><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="annual">Annual</option></select></div>
+              <div className="min-w-0"><label className="crm-label">Renewal Date</label><input type="date" className="crm-input" value={retainerForm.renewalDate} onChange={(e) => setRetainerForm({ ...retainerForm, renewalDate: e.target.value })} /></div>
+              <div className="min-w-0"><label className="crm-label">Included Hours</label><input type="number" min={0} className="crm-input" value={retainerForm.includedHours} onChange={(e) => setRetainerForm({ ...retainerForm, includedHours: Number(e.target.value) })} /></div>
+              <div className="min-w-0"><label className="crm-label">Status</label><select className="crm-input" value={retainerForm.status} onChange={(e) => setRetainerForm({ ...retainerForm, status: e.target.value as RetainerRecord['status'] })}><option value="active">Active</option><option value="renewing">Renewing</option><option value="paused">Paused</option><option value="cancelled">Cancelled</option></select></div>
+            </div>
+            <div className="min-w-0"><label className="crm-label">Notes</label><textarea rows={2} className="crm-input" value={retainerForm.notes} onChange={(e) => setRetainerForm({ ...retainerForm, notes: e.target.value })} /></div>
+            <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={() => setShowRetainerModal(false)} className="crm-btn-secondary">Cancel</button><button type="submit" className="crm-btn-primary">Save Retainer</button></div>
+          </form>
+        </div>
+      )}
+
+      {showExpenseModal && (
+        <div className="crm-backdrop-fade fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto no-print">
+          <form onSubmit={submitExpense} className="crm-card crm-modal-enter max-w-lg w-full max-h-[88dvh] overflow-y-auto my-4 sm:my-auto p-5 sm:p-6 space-y-3">
+            <div className="flex justify-between items-center"><h3 className="text-lg font-bold">Log Expense</h3><button type="button" onClick={() => setShowExpenseModal(false)}><X className="w-5 h-5 text-[var(--ink-muted)]" /></button></div>
+            <div className="min-w-0"><label className="crm-label">Expense Title *</label><input required className="crm-input" value={expenseForm.title} onChange={(e) => setExpenseForm({ ...expenseForm, title: e.target.value })} /></div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-end">
+              <div className="min-w-0"><label className="crm-label">Category</label><input className="crm-input" value={expenseForm.category} onChange={(e) => setExpenseForm({ ...expenseForm, category: e.target.value })} /></div>
+              <div className="min-w-0"><label className="crm-label">Vendor</label><input className="crm-input" value={expenseForm.vendor} onChange={(e) => setExpenseForm({ ...expenseForm, vendor: e.target.value })} /></div>
+              <div className="min-w-0"><label className="crm-label">Amount</label><input type="number" min={0} className="crm-input" value={expenseForm.amount} onChange={(e) => setExpenseForm({ ...expenseForm, amount: Number(e.target.value) })} /></div>
+              <div className="min-w-0"><label className="crm-label">Date</label><input type="date" className="crm-input" value={expenseForm.incurredAt} onChange={(e) => setExpenseForm({ ...expenseForm, incurredAt: e.target.value })} /></div>
+            </div>
+            <div className="min-w-0"><label className="crm-label">Notes</label><textarea rows={2} className="crm-input" value={expenseForm.notes} onChange={(e) => setExpenseForm({ ...expenseForm, notes: e.target.value })} /></div>
+            <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={() => setShowExpenseModal(false)} className="crm-btn-secondary">Cancel</button><button type="submit" className="crm-btn-primary">Save Expense</button></div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };
 
 // =============================================================================
-// TASKS, REMINDERS & MEETINGS
+// TASKS, REMINDERS, COMMENTS & DISCOVERY CALLS
 // =============================================================================
 export const TasksMeetingsModule: React.FC = () => {
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [meetings, setMeetings] = useState<MeetingRecord[]>([]);
+  const [team, setTeam] = useState<TeamDirectoryItem[]>([]);
   const [filter, setFilter] = useState<'all' | 'today' | 'upcoming' | 'overdue' | 'completed'>('all');
+  const [meetingFilter, setMeetingFilter] = useState<'all' | 'discovery' | 'upcoming'>('all');
   const [taskTitle, setTaskTitle] = useState('');
   const [taskDue, setTaskDue] = useState('');
   const [taskPrio, setTaskPrio] = useState<'low' | 'medium' | 'high' | 'urgent'>('medium');
+  const [taskAssigneeId, setTaskAssigneeId] = useState('');
+  const [activeTask, setActiveTask] = useState<TaskRecord | null>(null);
+  const [commentBody, setCommentBody] = useState('');
   const [meetForm, setMeetForm] = useState({ title: '', scheduledAt: '', durationMinutes: 30, meetingLink: '' });
 
   const load = async () => {
@@ -540,7 +789,12 @@ export const TasksMeetingsModule: React.FC = () => {
     setTasks(t.tasks);
     setMeetings(m.meetings);
   };
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    void load();
+    void adminApiFetch<{ members: TeamDirectoryItem[] }>('/api/v1/team-members/directory')
+      .then((d) => setTeam(d.members || []))
+      .catch(() => setTeam([]));
+  }, []);
 
   const visibleTasks = useMemo(() => {
     const todayStr = new Date().toISOString().slice(0, 10);
@@ -555,11 +809,32 @@ export const TasksMeetingsModule: React.FC = () => {
     });
   }, [tasks, filter]);
 
+  const visibleMeetings = useMemo(() => {
+    const now = Date.now();
+    return meetings.filter((m) => {
+      if (meetingFilter === 'discovery') return /discovery|intro|call/i.test(m.title);
+      if (meetingFilter === 'upcoming') return new Date(m.scheduledAt).getTime() >= now;
+      return true;
+    });
+  }, [meetings, meetingFilter]);
+
+  const addComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTask || !commentBody.trim()) return;
+    const res = await adminApiFetch<{ task: TaskRecord }>(`/api/v1/tasks/${activeTask.id}/comments`, {
+      method: 'POST',
+      body: { body: commentBody.trim() },
+    });
+    setTasks((p) => p.map((x) => (x.id === activeTask.id ? res.task : x)));
+    setActiveTask(res.task);
+    setCommentBody('');
+  };
+
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="text-2xl font-bold text-[var(--ink-primary)]">Tasks & Reminders</h2>
-        <p className="text-sm text-[var(--ink-muted)]">Organize daily action items, overdue follow-ups, and scheduled client meetings.</p>
+        <h2 className="text-2xl font-bold text-[var(--ink-primary)]">Tasks & Meetings</h2>
+        <p className="text-sm text-[var(--ink-muted)]">Organize daily action items, team assignments, task comments, and discovery calls.</p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -567,19 +842,33 @@ export const TasksMeetingsModule: React.FC = () => {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
+              const member = team.find((m) => m.id === taskAssigneeId);
               const r = await adminApiFetch<{ task: TaskRecord }>('/api/v1/tasks', {
                 method: 'POST',
-                body: { title: taskTitle, dueDate: taskDue || null, priority: taskPrio },
+                body: {
+                  title: taskTitle,
+                  dueDate: taskDue || null,
+                  priority: taskPrio,
+                  assignedToId: taskAssigneeId || null,
+                  assignedToName: member?.fullName || '',
+                },
               });
               setTasks((p) => [r.task, ...p]);
               setTaskTitle('');
               setTaskDue('');
+              setTaskAssigneeId('');
             }}
             className="crm-card p-3.5 flex flex-wrap items-center gap-2"
           >
             <input required className="crm-input crm-input-sm flex-1 min-w-[160px]" placeholder="Add task or reminder..." value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} />
-            <input type="date" className="crm-input crm-input-sm w-auto min-w-[138px]" value={taskDue} onChange={(e) => setTaskDue(e.target.value)} />
-            <select className="crm-input crm-input-sm w-auto min-w-[104px]" value={taskPrio} onChange={(e) => setTaskPrio(e.target.value as typeof taskPrio)}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select>
+            <input type="date" className="crm-input crm-input-sm w-auto min-w-[134px]" value={taskDue} onChange={(e) => setTaskDue(e.target.value)} />
+            <select className="crm-input crm-input-sm w-auto min-w-[100px]" value={taskPrio} onChange={(e) => setTaskPrio(e.target.value as typeof taskPrio)}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select>
+            <select className="crm-input crm-input-sm w-auto min-w-[124px]" value={taskAssigneeId} onChange={(e) => setTaskAssigneeId(e.target.value)}>
+              <option value="">Unassigned</option>
+              {team.map((m) => (
+                <option key={m.id} value={m.id}>{m.fullName}</option>
+              ))}
+            </select>
             <button type="submit" className="crm-btn-primary crm-btn-sm shrink-0">Add</button>
           </form>
 
@@ -608,19 +897,33 @@ export const TasksMeetingsModule: React.FC = () => {
                   </button>
                   <div className="min-w-0">
                     <p className={`font-medium truncate ${t.status === 'completed' ? 'line-through text-[var(--ink-muted)]' : 'text-[var(--ink-primary)]'}`}>{t.title}</p>
-                    <p className="text-[11px] font-mono text-[var(--ink-muted)]">{formatShortDate(t.dueDate)} · <span className={statusColorClass(t.priority)}>{t.priority}</span></p>
+                    <p className="text-[11px] font-mono text-[var(--ink-muted)]">
+                      {formatShortDate(t.dueDate)} · <span className={statusColorClass(t.priority)}>{t.priority}</span>
+                      {t.assignedToName ? ` · ${t.assignedToName}` : ''}
+                    </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await adminApiFetch(`/api/v1/tasks/${t.id}`, { method: 'DELETE' });
-                    setTasks((p) => p.filter((x) => x.id !== t.id));
-                  }}
-                  className="text-rose-500"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTask(t)}
+                    className="inline-flex items-center gap-1 text-[var(--ink-muted)] hover:text-[var(--accent)]"
+                    title="Task Comments"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span className="font-mono text-[10px]">{(t.comments || []).length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await adminApiFetch(`/api/v1/tasks/${t.id}`, { method: 'DELETE' });
+                      setTasks((p) => p.filter((x) => x.id !== t.id));
+                    }}
+                    className="text-rose-500"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -653,8 +956,26 @@ export const TasksMeetingsModule: React.FC = () => {
           </form>
 
           <div className="crm-card p-4 space-y-2.5">
-            <h3 className="text-sm font-bold">Upcoming & Past Meetings</h3>
-            {meetings.length === 0 ? <p className="text-xs text-[var(--ink-muted)] py-4 text-center">No meetings scheduled.</p> : meetings.map((m) => (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold">Meetings & Discovery Calls</h3>
+              <div className="flex gap-1">
+                {(['all', 'discovery', 'upcoming'] as const).map((mf) => (
+                  <button
+                    key={mf}
+                    type="button"
+                    onClick={() => setMeetingFilter(mf)}
+                    className={`px-2 py-0.5 rounded text-[10px] font-semibold capitalize border cursor-pointer ${
+                      meetingFilter === mf
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'border-[var(--border-subtle)] text-[var(--ink-muted)]'
+                    }`}
+                  >
+                    {mf === 'discovery' ? 'Discovery' : mf}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {visibleMeetings.length === 0 ? <p className="text-xs text-[var(--ink-muted)] py-4 text-center">No matching meetings.</p> : visibleMeetings.map((m) => (
               <div key={m.id} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3 text-xs">
                 <p className="font-semibold text-[var(--ink-primary)]">{m.title}</p>
                 <p className="font-mono text-[11px] text-[var(--ink-muted)]">{new Date(m.scheduledAt).toLocaleString()} · {m.durationMinutes}m</p>
@@ -663,6 +984,47 @@ export const TasksMeetingsModule: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Task Comments Drawer */}
+      {activeTask && (
+        <div className="fixed inset-0 z-40 bg-slate-900/35 flex justify-end">
+          <div className="w-full max-w-md bg-[var(--bg-surface)] h-full border-l border-[var(--border-subtle)] p-5 flex flex-col gap-4">
+            <div className="flex items-start justify-between border-b border-[var(--border-subtle)] pb-3">
+              <div>
+                <p className="font-mono text-[10px] uppercase text-[var(--accent)] font-bold">Task Comments</p>
+                <h3 className="text-base font-bold text-[var(--ink-primary)]">{activeTask.title}</h3>
+                <p className="text-[11px] text-[var(--ink-muted)]">{activeTask.assignedToName ? `Assigned to ${activeTask.assignedToName}` : 'Unassigned'}</p>
+              </div>
+              <button type="button" onClick={() => setActiveTask(null)}><X className="w-5 h-5" /></button>
+            </div>
+            <div className="flex-1 overflow-y-auto space-y-2.5">
+              {(activeTask.comments || []).length === 0 ? (
+                <p className="text-xs text-[var(--ink-muted)] py-8 text-center">No comments on this task yet.</p>
+              ) : (
+                (activeTask.comments || []).map((c) => (
+                  <div key={c.id} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3 text-xs space-y-1">
+                    <div className="flex justify-between text-[10px] font-mono text-[var(--ink-muted)]">
+                      <span className="font-bold text-[var(--ink-primary)]">{c.author}</span>
+                      <span>{formatShortDate(c.createdAt)}</span>
+                    </div>
+                    <p className="text-[var(--ink-secondary)] whitespace-pre-wrap">{c.body}</p>
+                  </div>
+                ))
+              )}
+            </div>
+            <form onSubmit={addComment} className="flex gap-2 border-t border-[var(--border-subtle)] pt-3">
+              <input
+                required
+                className="crm-input crm-input-sm flex-1"
+                placeholder="Write a comment..."
+                value={commentBody}
+                onChange={(e) => setCommentBody(e.target.value)}
+              />
+              <button type="submit" className="crm-btn-primary crm-btn-sm shrink-0">Post</button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

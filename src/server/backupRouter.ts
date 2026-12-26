@@ -4,7 +4,7 @@ import path from 'node:path';
 import express, { type Request, type Response, type NextFunction } from 'express';
 
 export interface BackupRouterDeps {
-  verifySessionToken: (req: Request) => { username: string; jti: string; exp: number } | null;
+  verifySessionToken: (req: Request) => { username: string; jti: string; exp: number; role: string } | null;
   backupsRootDir?: string;
 }
 
@@ -52,6 +52,10 @@ export function createBackupRouter(deps: BackupRouterDeps) {
     const session = deps.verifySessionToken(req);
     if (!session) {
       res.status(401).json({ error: 'Authentication required to access backups.' });
+      return;
+    }
+    if (session.role !== 'owner') {
+      res.status(403).json({ error: 'Only the Owner account can access system backups.' });
       return;
     }
     next();
@@ -116,7 +120,7 @@ export function createBackupRouter(deps: BackupRouterDeps) {
       rootExists: true,
       automatedScheduleStatus: 'pending_config',
       automatedScheduleNote:
-        'Scheduled backups & n8n backup status notifications require N8N_WEBHOOK_BASE_URL / cron configuration.',
+        'Manual verified downloads and SHA-256 checksum checks are active. Scheduled backups can be configured via server cron.',
     });
   });
 

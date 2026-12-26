@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildN8nLeadPipelineBlueprint,
   computeLeadTemperature,
   dedupeLeadBatch,
   normalizeLeadPayload,
@@ -120,9 +119,3 @@ test('routeByLeadTemperature maps follow-up cadence cleanly', () => {
   assert.equal(routeByLeadTemperature('cold').shouldCreateFollowUpTask, false);
 });
 
-test('buildN8nLeadPipelineBlueprint exposes all 16 numbered pipeline steps', () => {
-  const bp = buildN8nLeadPipelineBlueprint('https://example.com');
-  assert.equal(bp.meta.crmEndpoint, 'https://example.com/api/v1/webhooks/lead-pipeline');
-  assert.ok(bp.nodes.some((n) => n.name.startsWith('01.')));
-  assert.ok(bp.nodes.some((n) => n.name.startsWith('16.')));
-});

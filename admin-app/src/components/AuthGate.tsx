@@ -125,6 +125,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       const data = await adminApiFetch<{
         token: string;
         username: string;
+        displayName?: string;
+        role?: StoredAdminSession['role'];
+        allowedModules?: string[];
         expiresAt: number;
         recoveryCodes: string[];
       }>('/api/admin/auth/setup-init', {
@@ -132,7 +135,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         body: { username: setupUsername.trim(), password: setupPassword },
       });
       onAuthenticated(
-        { token: data.token, username: data.username, expiresAt: data.expiresAt },
+        {
+          token: data.token,
+          username: data.username,
+          displayName: data.displayName || data.username,
+          role: data.role || 'owner',
+          allowedModules: data.allowedModules,
+          expiresAt: data.expiresAt,
+        },
         data.recoveryCodes
       );
     } catch (err) {
@@ -151,6 +161,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       const data = await adminApiFetch<{
         token: string;
         username: string;
+        displayName?: string;
+        role?: StoredAdminSession['role'];
+        allowedModules?: string[];
         expiresAt: number;
       }>('/api/admin/auth/login', {
         method: 'POST',
@@ -159,6 +172,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       onAuthenticated({
         token: data.token,
         username: data.username,
+        displayName: data.displayName || data.username,
+        role: data.role || 'owner',
+        allowedModules: data.allowedModules,
         expiresAt: data.expiresAt,
       });
       setPassword('');
@@ -186,6 +202,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       const data = await adminApiFetch<{
         token: string;
         username: string;
+        displayName?: string;
+        role?: StoredAdminSession['role'];
+        allowedModules?: string[];
         expiresAt: number;
       }>('/api/admin/auth/forgot-password', {
         method: 'POST',
@@ -198,6 +217,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       onAuthenticated({
         token: data.token,
         username: data.username,
+        displayName: data.displayName || data.username,
+        role: data.role || 'owner',
+        allowedModules: data.allowedModules,
         expiresAt: data.expiresAt,
       });
     } catch (err) {

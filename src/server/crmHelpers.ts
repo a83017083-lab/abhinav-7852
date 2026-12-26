@@ -418,17 +418,8 @@ export function buildIntegrationStatusSnapshot(env: Record<string, string | unde
       status: hasEnv('GEMINI_API_KEY') ? 'connected' : 'pending_config',
       envVarsRequired: ['GEMINI_API_KEY'],
       note: hasEnv('GEMINI_API_KEY')
-        ? 'Server-side AI qualification & drafting enabled via GEMINI_API_KEY.'
-        : 'Add GEMINI_API_KEY in server secrets to enable live AI responses.',
-    },
-    {
-      key: 'n8n_webhooks',
-      label: 'n8n Automation Webhooks',
-      category: 'automation',
-      isConfigured: hasEnv('N8N_WEBHOOK_BASE_URL', 'N8N_WEBHOOK_SECRET'),
-      status: hasEnv('N8N_WEBHOOK_BASE_URL') ? 'connected' : 'pending_config',
-      envVarsRequired: ['N8N_WEBHOOK_BASE_URL', 'N8N_WEBHOOK_SECRET'],
-      note: 'Configure individual workflow endpoints in n8n Integrations; outbound webhooks require HTTPS/public hosts.',
+        ? 'Server-side AI OS insights, summaries, and draft proposals enabled via GEMINI_API_KEY.'
+        : 'Add GEMINI_API_KEY in server secrets to enable live Gemini AI responses.',
     },
     {
       key: 'smtp_email',

@@ -1,24 +1,22 @@
-import { eq, and } from 'drizzle-orm';
+import { eq, and, isNull, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   activityLogs,
-  automationWorkflows,
   leads,
   leadNotes,
   notifications,
   services,
-  webhookEvents,
   portfolioSettings,
+  aiOsConfig,
 } from '../db/schema.ts';
-import {
-  generateEntityCode,
-  isSafeOutboundWebhookUrl,
-  signWebhookPayload,
-  slugifyText,
-} from './crmHelpers.ts';
+import { generateEntityCode, slugifyText } from './crmHelpers.ts';
 import type { CmsStore } from './cmsStore.ts';
-import { scoreLeadIntake } from './leadScoring.ts';
-import { runLeadAutomationPipeline } from './leadPipeline.ts';
+import {
+  normalizeLeadPayload,
+  routeByLeadTemperature,
+  scoreLeadIntake,
+  validateLeadPipelineFields,
+} from './leadScoring.ts';
 
 export async function logCrmActivity(input: {
   actor: string;
@@ -47,7 +45,7 @@ export async function logCrmActivity(input: {
 }
 
 export async function createNotification(input: {
-  kind: 'info' | 'lead' | 'task' | 'invoice' | 'webhook' | 'security';
+  kind: 'info' | 'lead' | 'task' | 'invoice' | 'security' | 'request' | 'ai';
   title: string;
   body?: string;
   entityType?: string;
@@ -67,47 +65,14 @@ export async function createNotification(input: {
 }
 
 const INITIAL_SERVICE_CATEGORIES = [
-  { title: 'AI Automations', category: 'AI Automations', icon: 'Workflow', tagline: 'End-to-end automated business workflows' },
-  { title: 'AI Agents', category: 'AI Agents', icon: 'Bot', tagline: 'Autonomous chat, support, and voice agents' },
-  { title: 'n8n Development', category: 'n8n Development', icon: 'GitBranch', tagline: 'Custom self-hosted n8n workflow orchestration' },
-  { title: 'Backend Development', category: 'Backend Development', icon: 'Server', tagline: 'APIs, webhooks, databases, and scalable integrations' },
+  { title: 'AI Systems', category: 'AI Systems', icon: 'Cpu', tagline: 'End-to-end applied AI systems tailored to business operations' },
+  { title: 'AI Agents', category: 'AI Agents', icon: 'Bot', tagline: 'Autonomous chat, support, and voice agents with human oversight' },
+  { title: 'Software Development', category: 'Software Development', icon: 'Code2', tagline: 'Custom full-stack products, APIs, and internal tools' },
+  { title: 'Backend Development', category: 'Backend Development', icon: 'Server', tagline: 'Reliable REST APIs, databases, and cloud infrastructure' },
   { title: 'Website Development', category: 'Website Development', icon: 'Globe', tagline: 'Modern, responsive, high-performance web applications' },
-  { title: 'SaaS Development', category: 'SaaS Development', icon: 'Layers', tagline: 'MVP to production multi-workflow software products' },
-  { title: 'Business Systems', category: 'Business Systems', icon: 'Briefcase', tagline: 'CRMs, internal portals, and operational dashboards' },
-  { title: 'Problem Solving', category: 'Problem Solving', icon: 'Sparkles', tagline: 'Technical architecture audits and automation roadmaps' },
-];
-
-const INITIAL_WORKFLOW_BLUEPRINTS = [
-  {
-    name: 'New Lead Capture -> CRM & Alerts',
-    category: 'lead_capture',
-    triggerEvent: 'lead.created',
-    description: 'Triggered when a new lead arrives from the portfolio contact form or API. Connect your n8n webhook URL to notify Telegram/Email/Sheets.',
-  },
-  {
-    name: 'AI Lead Qualification Flow',
-    category: 'lead_qualification',
-    triggerEvent: 'lead.qualified',
-    description: 'Sends qualified lead context to an n8n AI Agent node for enrichment and draft follow-up generation.',
-  },
-  {
-    name: 'Client Onboarding Automation',
-    category: 'client_onboarding',
-    triggerEvent: 'client.created',
-    description: 'Creates workspace folders, welcome draft email, and onboarding tasks when a lead converts to a client.',
-  },
-  {
-    name: 'Invoice & Follow-up Reminder',
-    category: 'billing',
-    triggerEvent: 'invoice.created',
-    description: 'Sends draft invoice reminders or logs pending payment verification tasks.',
-  },
-  {
-    name: 'Content Draft Publisher',
-    category: 'content',
-    triggerEvent: 'content.approved',
-    description: 'Publishes owner-approved blog or LinkedIn drafts via n8n social connectors.',
-  },
+  { title: 'SaaS Development', category: 'SaaS Development', icon: 'Layers', tagline: 'MVP to production multi-role software platforms' },
+  { title: 'Business Systems', category: 'Business Systems', icon: 'Briefcase', tagline: 'CRMs, client portals, and operational dashboards' },
+  { title: 'Technical Advisory', category: 'Technical Advisory', icon: 'Sparkles', tagline: 'Architecture audits and digital product roadmaps' },
 ];
 
 let seededOnce = false;
@@ -117,7 +82,7 @@ export async function ensureNonDestructiveSeed(store: CmsStore): Promise<void> {
   seededOnce = true;
 
   try {
-    // 1. Seed portfolio_settings row ONLY if missing (never overwrite existing content!)
+    // 1. Seed portfolio_settings row ONLY if missing (never overwrite existing content)
     const existingPortfolio = await db
       .select({ id: portfolioSettings.id })
       .from(portfolioSettings)
@@ -154,34 +119,38 @@ export async function ensureNonDestructiveSeed(store: CmsStore): Promise<void> {
             description: s.tagline,
             icon: s.icon,
             features: [],
-            isPublished: false, // stay unpublished until owner fills details & publishes
+            isPublished: false,
             displayOrder: idx,
           }))
         )
         .onConflictDoNothing();
     }
 
-    // 3. Seed integration-ready n8n workflow blueprints ONLY if table is empty (all disabled & pending_config!)
-    const existingWorkflows = await db
-      .select({ id: automationWorkflows.id })
-      .from(automationWorkflows)
-      .limit(1);
-    if (existingWorkflows.length === 0) {
-      await db.insert(automationWorkflows).values(
-        INITIAL_WORKFLOW_BLUEPRINTS.map((w) => ({
-          name: w.name,
-          category: w.category,
-          description: w.description,
-          triggerEvent: w.triggerEvent,
-          webhookUrl: '',
-          httpMethod: 'POST',
-          authType: 'none',
-          isEnabled: false,
-          connectionStatus: 'pending_config',
-          samplePayload: { event: w.triggerEvent, source: 'abhinav-crm', timestamp: new Date().toISOString() },
-        }))
-      );
-    }
+    // 3. Seed default AI OS identity configuration ONLY if missing
+    await db
+      .insert(aiOsConfig)
+      .values({
+        id: 'primary',
+        assistantName: 'Vectora AI OS',
+        roleDescription:
+          'Central CRM Operating Assistant for verified business insights, summaries, and approval-gated action drafts.',
+        organisationName: 'VECTORA AI',
+        applicationName: 'ABHINAV KUMAR — Private CRM & Admin Panel',
+        ownerName: 'Abhinav Kumar',
+        founderName: 'Utkarsh',
+        coFounderName: 'Abhinav',
+        businessFocus:
+          'AI systems, software development, AI agents, websites, business solutions and related digital services.',
+        locationText: '',
+        systemInstructions:
+          'Answer using only verified CRM database records and approved organisational knowledge. Never invent records, revenue figures, or completed actions. Always require explicit approval before any data mutation.',
+        defaultModel: 'gemini-helium',
+        responseStyle: 'balanced',
+        strictGrounding: true,
+        memoryEnabled: true,
+        updatedBy: 'system',
+      })
+      .onConflictDoNothing();
 
     // 4. Sync any existing JSON inquiries into PostgreSQL leads ONLY if not already imported
     const existingInquiries = store.getInquiries();
@@ -219,7 +188,11 @@ export async function ensureNonDestructiveSeed(store: CmsStore): Promise<void> {
             source: 'portfolio_contact',
             status: inq.status === 'archived' ? 'lost' : inq.status === 'replied' ? 'contacted' : 'new',
             priority: intakeQual.estimatedPriority,
-            notes: inq.notes || (inq.budget ? `Budget: ${inq.budget}\nRecommended Action: ${intakeQual.suggestedNextAction}` : `Recommended Action: ${intakeQual.suggestedNextAction}`),
+            notes:
+              inq.notes ||
+              (inq.budget
+                ? `Budget: ${inq.budget}\nRecommended Action: ${intakeQual.suggestedNextAction}`
+                : `Recommended Action: ${intakeQual.suggestedNextAction}`),
             aiQualification: intakeQual,
           })
           .onConflictDoNothing();
@@ -245,237 +218,121 @@ export async function bridgePublicInquiryToLead(input: {
   aiReady?: boolean;
 }): Promise<void> {
   try {
-    await runLeadAutomationPipeline(
-      {
-        inquiryId: input.inquiryId,
-        name: input.name,
-        email: input.email,
-        phone: input.phone,
-        company: input.company,
-        budget: input.budget,
-        subject: input.subject,
-        message: input.message,
-        source: 'portfolio_contact',
-        aiTrack: input.aiTrack,
-        aiImpactScore: input.aiImpactScore,
-        aiReady: input.aiReady,
-      },
-      {
-        actor: 'portfolio-form',
-        triggerSource: 'portfolio_contact',
-        useGeminiIfConfigured: true,
-        idempotencyKey: `inq_${input.inquiryId}`,
-      }
-    );
-  } catch (err) {
-    console.error('Failed to bridge public inquiry through 16-step lead pipeline:', err);
-  }
-}
+    const normalized = normalizeLeadPayload({
+      inquiryId: input.inquiryId,
+      name: input.name,
+      email: input.email,
+      phone: input.phone,
+      company: input.company,
+      budget: input.budget,
+      subject: input.subject,
+      message: input.message,
+      source: 'portfolio_contact',
+      aiTrack: input.aiTrack,
+      aiImpactScore: input.aiImpactScore,
+      aiReady: input.aiReady,
+    });
 
-export interface WebhookDispatchResult {
-  eventId: string;
-  status: 'success' | 'failed';
-  statusCode: number | null;
-  durationMs: number;
-  responseBody: string;
-  errorMessage: string;
-}
+    const validation = validateLeadPipelineFields(normalized);
+    if (!validation.ok) {
+      return;
+    }
 
-export async function executeOutboundWebhook(params: {
-  workflowId?: string | null;
-  eventType: string;
-  webhookUrl: string;
-  httpMethod?: string;
-  headers?: Record<string, string>;
-  queryParams?: Record<string, string>;
-  authType?: string;
-  authSecretEnvName?: string;
-  timeoutMs?: number;
-  payload: Record<string, unknown>;
-  idempotencyKey?: string;
-}): Promise<WebhookDispatchResult> {
-  const safeCheck = isSafeOutboundWebhookUrl(params.webhookUrl);
-  const started = Date.now();
-  const method = (params.httpMethod || 'POST').toUpperCase();
-  const idemKey = params.idempotencyKey || `wh_${generateEntityCode('EV')}`;
+    // Deduplicate by email against active leads
+    const [existing] = await db
+      .select()
+      .from(leads)
+      .where(and(sql`lower(${leads.email}) = ${normalized.email}`, isNull(leads.deletedAt)))
+      .limit(1);
 
-  if (!safeCheck.ok) {
-    const [evt] = await db
-      .insert(webhookEvents)
+    if (existing) {
+      await db.insert(leadNotes).values({
+        leadId: existing.id,
+        author: 'portfolio-form',
+        kind: 'note',
+        body: `Repeat inquiry received (${normalized.requiredService || 'General'}): ${normalized.projectDescription.slice(0, 600)}`,
+      });
+      await db
+        .update(leads)
+        .set({ updatedAt: new Date() })
+        .where(eq(leads.id, existing.id));
+      await createNotification({
+        kind: 'lead',
+        title: `Repeat inquiry: ${existing.fullName}`,
+        body: `${existing.email} submitted another message via the portfolio form.`,
+        entityType: 'lead',
+        entityId: existing.id,
+      });
+      return;
+    }
+
+    const qualification = scoreLeadIntake({
+      fullName: normalized.fullName,
+      email: normalized.email,
+      phone: normalized.phone,
+      companyName: normalized.companyName,
+      budgetRange: normalized.budgetRange,
+      requiredService: normalized.requiredService,
+      projectDescription: normalized.projectDescription,
+      aiImpactScore: normalized.aiImpactScore,
+      aiReady: normalized.aiReady,
+      aiTrack: normalized.aiTrack,
+    });
+
+    const route = routeByLeadTemperature(qualification.temperature);
+    const leadCode = input.inquiryId
+      ? `INQ-${input.inquiryId.replace(/[^a-zA-Z0-9]/g, '').slice(-8).toUpperCase()}`
+      : generateEntityCode('LD');
+
+    const [created] = await db
+      .insert(leads)
       .values({
-        direction: 'outbound',
-        workflowId: params.workflowId || null,
-        eventType: params.eventType,
-        endpoint: params.webhookUrl,
-        httpMethod: method,
-        idempotencyKey: idemKey,
-        status: 'failed',
-        statusCode: null,
-        attemptCount: 1,
-        requestPayload: params.payload,
-        errorMessage: safeCheck.error,
-        durationMs: Date.now() - started,
+        leadCode,
+        fullName: normalized.fullName,
+        email: normalized.email,
+        phone: normalized.phone,
+        companyName: normalized.companyName,
+        requiredService: normalized.requiredService,
+        budgetRange: normalized.budgetRange,
+        projectDescription: normalized.projectDescription,
+        source: 'portfolio_contact',
+        status: 'new',
+        priority: qualification.estimatedPriority,
+        tags: [route.crmTag],
+        notes: [
+          normalized.budgetRange ? `Budget: ${normalized.budgetRange}` : '',
+          `Recommended Action: ${qualification.suggestedNextAction}`,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        aiQualification: qualification,
       })
       .returning();
-    return {
-      eventId: evt?.id ?? '',
-      status: 'failed',
-      statusCode: null,
-      durationMs: Date.now() - started,
-      responseBody: '',
-      errorMessage: safeCheck.error,
-    };
-  }
 
-  let targetUrl = safeCheck.url;
-  if (params.queryParams && Object.keys(params.queryParams).length > 0) {
-    const u = new URL(targetUrl);
-    for (const [k, v] of Object.entries(params.queryParams)) {
-      if (k.trim()) u.searchParams.set(k.trim(), String(v));
-    }
-    targetUrl = u.toString();
-  }
-
-  const reqHeaders: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'User-Agent': 'Abhinav-CRM-Webhook/1.0',
-    'X-Webhook-Event': params.eventType,
-    'X-Idempotency-Key': idemKey,
-  };
-  if (params.headers) {
-    for (const [k, v] of Object.entries(params.headers)) {
-      const lower = k.toLowerCase();
-      if (k.trim() && lower !== 'host' && lower !== 'content-length') {
-        reqHeaders[k.trim()] = String(v);
-      }
-    }
-  }
-
-  const bodyStr = JSON.stringify(params.payload ?? {});
-  const envSecretName = (params.authSecretEnvName || '').trim();
-  const resolvedSecret =
-    envSecretName && /^[A-Z0-9_]+$/.test(envSecretName) ? process.env[envSecretName] : '';
-  const tsSec = String(Math.floor(Date.now() / 1000));
-
-  if (params.authType === 'bearer_env' && resolvedSecret) {
-    reqHeaders['Authorization'] = `Bearer ${resolvedSecret}`;
-  } else if (params.authType === 'header_env' && resolvedSecret) {
-    reqHeaders['X-Webhook-Secret'] = resolvedSecret;
-  } else if (params.authType === 'hmac_env' && (resolvedSecret || process.env.N8N_WEBHOOK_SECRET)) {
-    const signingKey = resolvedSecret || process.env.N8N_WEBHOOK_SECRET || '';
-    reqHeaders['X-Webhook-Timestamp'] = tsSec;
-    reqHeaders['X-Webhook-Signature'] = `sha256=${signWebhookPayload(signingKey, tsSec, bodyStr)}`;
-  }
-
-  const timeout = Math.max(1000, Math.min(20000, Number(params.timeoutMs) || 8000));
-
-  let statusCode: number | null = null;
-  let responseBody = '';
-  let errorMessage = '';
-  let ok = false;
-
-  try {
-    const res = await fetch(targetUrl, {
-      method,
-      headers: reqHeaders,
-      body: method === 'GET' || method === 'HEAD' ? undefined : bodyStr,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(timeout),
-    });
-    statusCode = res.status;
-    responseBody = (await res.text().catch(() => '')).slice(0, 2000);
-    ok = res.ok;
-    if (!ok) {
-      errorMessage = `Remote endpoint responded with HTTP ${res.status}`;
-    }
-  } catch (err) {
-    errorMessage = err instanceof Error ? err.message : 'Outbound webhook request failed.';
-  }
-
-  const durationMs = Date.now() - started;
-  const [evt] = await db
-    .insert(webhookEvents)
-    .values({
-      direction: 'outbound',
-      workflowId: params.workflowId || null,
-      eventType: params.eventType,
-      endpoint: targetUrl,
-      httpMethod: method,
-      idempotencyKey: idemKey,
-      status: ok ? 'success' : 'failed',
-      statusCode,
-      attemptCount: 1,
-      requestPayload: params.payload,
-      responseBody,
-      errorMessage,
-      durationMs,
-    })
-    .returning();
-
-  if (params.workflowId) {
-    await db
-      .update(automationWorkflows)
-      .set({
-        lastTriggeredAt: new Date(),
-        lastStatusCode: statusCode,
-        lastError: errorMessage,
-        connectionStatus: ok ? 'connected' : 'error',
-        updatedAt: new Date(),
-      })
-      .where(eq(automationWorkflows.id, params.workflowId));
-  }
-
-  if (!ok) {
-    await createNotification({
-      kind: 'webhook',
-      title: `Webhook failed: ${params.eventType}`,
-      body: errorMessage,
-      entityType: 'webhook_event',
-      entityId: evt?.id ?? '',
-    });
-  }
-
-  return {
-    eventId: evt?.id ?? '',
-    status: ok ? 'success' : 'failed',
-    statusCode,
-    durationMs,
-    responseBody,
-    errorMessage,
-  };
-}
-
-export async function dispatchTriggerWebhooks(
-  triggerEvent: string,
-  payload: Record<string, unknown>
-): Promise<void> {
-  try {
-    const workflows = await db
-      .select()
-      .from(automationWorkflows)
-      .where(
-        and(
-          eq(automationWorkflows.triggerEvent, triggerEvent),
-          eq(automationWorkflows.isEnabled, true)
-        )
-      );
-
-    for (const wf of workflows) {
-      if (!wf.webhookUrl?.trim()) continue;
-      await executeOutboundWebhook({
-        workflowId: wf.id,
-        eventType: triggerEvent,
-        webhookUrl: wf.webhookUrl,
-        httpMethod: wf.httpMethod,
-        headers: wf.headers,
-        queryParams: wf.queryParams,
-        authType: wf.authType,
-        authSecretEnvName: wf.authSecretEnvName ?? '',
-        timeoutMs: wf.timeoutMs,
-        payload,
+    if (created) {
+      await db.insert(leadNotes).values({
+        leadId: created.id,
+        author: 'portfolio-form',
+        kind: 'note',
+        body: `New inquiry captured from portfolio contact form. Baseline classification: ${route.label} (${qualification.impactScore}/100).`,
+      });
+      await createNotification({
+        kind: 'lead',
+        title: `New ${route.label}: ${created.fullName}`,
+        body: `${created.requiredService || 'Project inquiry'} • ${created.email}`,
+        entityType: 'lead',
+        entityId: created.id,
+      });
+      await logCrmActivity({
+        actor: 'portfolio-form',
+        action: 'LEAD_CAPTURED',
+        module: 'leads',
+        targetType: 'lead',
+        targetId: created.id,
+        detail: `Captured lead ${created.fullName} (${created.leadCode}) from portfolio form.`,
       });
     }
   } catch (err) {
-    console.error('Failed to dispatch trigger webhooks:', err);
+    console.error('Failed to save public inquiry to CRM leads:', err);
   }
 }

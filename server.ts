@@ -52,7 +52,7 @@ async function createServer() {
       res.setHeader('Vary', 'Origin');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        'Authorization, Content-Type, X-Admin-App-Key, X-Requested-With, X-API-Key, X-Idempotency-Key, X-Webhook-Signature, X-Webhook-Timestamp'
+        'Authorization, Content-Type, X-Admin-App-Key, X-Requested-With, X-Idempotency-Key'
       );
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     }

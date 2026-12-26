@@ -31,7 +31,7 @@ import {
 } from './analyticsTypes';
 
 type ChartStyleMode = 'line' | 'area';
-type FocusSection = 'all' | 'traffic' | 'sales' | 'delivery' | 'automation';
+type FocusSection = 'all' | 'traffic' | 'sales' | 'delivery' | 'activity';
 
 const CONSOLE_DARK_VARS: React.CSSProperties = {
   ['--bg-page' as string]: '#0E1117',
@@ -109,8 +109,6 @@ export const AnalyticsStudioModule: React.FC<{
     return () => window.clearInterval(id);
   }, [autoRefreshSec, preset, from, to]);
 
-  const webhookTotal = data ? data.totals.webhookSuccess + data.totals.webhookFailed : 0;
-  const webhookRate = webhookTotal > 0 ? Math.round(((data?.totals.webhookSuccess || 0) / webhookTotal) * 1000) / 10 : 100;
   const totalActivityEvents = useMemo(
     () => (data ? data.charts.activityOverTime.reduce((s, p) => s + p.value, 0) : 0),
     [data]
@@ -198,16 +196,6 @@ export const AnalyticsStudioModule: React.FC<{
           color: 'var(--chart-5)',
           target: 'deals' as AdminModuleId,
         },
-        {
-          label: 'Webhook Success',
-          value: webhookTotal > 0 ? `${webhookRate}%` : '—',
-          sub: webhookTotal > 0 ? `${data.totals.webhookSuccess} ok · ${data.totals.webhookFailed} fail` : 'No events yet',
-          delta: data.kpis.activeProjects,
-          spark: data.charts.activityOverTime.slice(-10).map((p) => p.value),
-          color: data.totals.webhookFailed > 0 ? 'var(--chart-6)' : 'var(--chart-2)',
-          hideTrend: true,
-          target: 'n8n' as AdminModuleId,
-        },
       ]
     : [];
 
@@ -223,10 +211,10 @@ export const AnalyticsStudioModule: React.FC<{
             <Activity className="w-3.5 h-3.5" /> Analytics Studio
           </p>
           <h2 className="text-2xl font-bold tracking-tight text-[var(--ink-primary)] mt-0.5">
-            CRM & Automation Telemetry
+            CRM & Delivery Telemetry
           </h2>
           <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-            Real-time metrics, time-series trends, funnels, heatmaps, and reliability diagnostics from your live PostgreSQL database.
+            Real-time metrics, time-series trends, funnels, and heatmaps from your live PostgreSQL database.
             {lastUpdated ? ` · Updated ${lastUpdated.toLocaleTimeString()}` : ''}
           </p>
         </div>
@@ -314,7 +302,7 @@ export const AnalyticsStudioModule: React.FC<{
             { id: 'traffic', label: 'Activity & Leads' },
             { id: 'sales', label: 'Revenue & Sales' },
             { id: 'delivery', label: 'Projects & Tasks' },
-            { id: 'automation', label: 'Automation & Heatmap' },
+            { id: 'activity', label: 'Activity Heatmap' },
           ] as Array<{ id: FocusSection; label: string }>
         ).map((tab) => (
           <button
@@ -350,7 +338,7 @@ export const AnalyticsStudioModule: React.FC<{
       ) : data ? (
         <>
           {/* Compact Telemetry Summary Strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
             {summaryMetrics.map((m) => (
               <button
                 key={m.label}
@@ -636,38 +624,15 @@ export const AnalyticsStudioModule: React.FC<{
             </div>
           )}
 
-          {/* Automation Diagnostics & Activity Heatmap */}
-          {(focus === 'all' || focus === 'automation') && (
+          {/* Activity Heatmap */}
+          {(focus === 'all' || focus === 'activity') && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              <ChartCard title="Activity Heatmap (91 Days)" subtitle="Daily CRM & automation events" className="lg:col-span-7">
+              <ChartCard title="Activity Heatmap (91 Days)" subtitle="Daily CRM activity events" className="lg:col-span-7">
                 <HeatmapChart cells={data.charts.heatmap} />
               </ChartCard>
 
               <ChartCard title="Calendar Activity (35 Days)" subtitle="Recent 5-week rhythm" className="lg:col-span-5">
                 <HeatmapChart cells={data.charts.calendarActivity} compact />
-              </ChartCard>
-
-              <ChartCard title="Webhook Reliability & Diagnostics" subtitle="n8n & automation execution health" className="lg:col-span-12">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <ProgressRing
-                    value={webhookTotal > 0 ? webhookRate : 0}
-                    label="Delivery Rate"
-                    sublabel={webhookTotal > 0 ? `${webhookTotal} webhook events` : 'No webhooks executed yet'}
-                    color={data.totals.webhookFailed > 0 ? 'var(--chart-5)' : 'var(--chart-4)'}
-                  />
-                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3.5 flex flex-col justify-center">
-                    <span className="text-[11px] font-mono uppercase text-[var(--ink-muted)]">Succeeded</span>
-                    <span className="text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400 mt-1">
-                      {data.totals.webhookSuccess}
-                    </span>
-                  </div>
-                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3.5 flex flex-col justify-center">
-                    <span className="text-[11px] font-mono uppercase text-[var(--ink-muted)]">Failed / Alerts</span>
-                    <span className="text-2xl font-bold tabular-nums text-rose-600 dark:text-rose-400 mt-1">
-                      {data.totals.webhookFailed}
-                    </span>
-                  </div>
-                </div>
               </ChartCard>
             </div>
           )}

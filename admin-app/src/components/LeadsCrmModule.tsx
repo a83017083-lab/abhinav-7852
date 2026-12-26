@@ -23,6 +23,7 @@ import {
   type LeadNoteRecord,
   type LeadRecord,
   type LeadTemperature,
+  type TeamDirectoryItem,
 } from '../crmTypes';
 import { ColumnVisibilityMenu, SavedFilterBar, TablePagination } from './DataTableKit';
 
@@ -42,10 +43,13 @@ const EMPTY_LEAD = {
   tags: '',
   notes: '',
   nextFollowUpAt: '',
+  assignedToId: '',
+  assignedToName: '',
 };
 
 export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDataChanged }) => {
   const [leads, setLeads] = useState<LeadRecord[]>([]);
+  const [team, setTeam] = useState<TeamDirectoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -113,6 +117,9 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
 
   useEffect(() => {
     void loadLeads();
+    void adminApiFetch<{ members: TeamDirectoryItem[] }>('/api/v1/team-members/directory')
+      .then((d) => setTeam(d.members || []))
+      .catch(() => setTeam([]));
   }, []);
 
   const flash = (msg: string) => {
@@ -386,6 +393,8 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
       tags: (lead.tags || []).join(', '),
       notes: lead.notes || '',
       nextFollowUpAt: lead.nextFollowUpAt ? lead.nextFollowUpAt.slice(0, 10) : '',
+      assignedToId: lead.assignedToId || '',
+      assignedToName: lead.assignedToName || '',
     });
     setShowCreateModal(true);
   };
@@ -838,8 +847,8 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
 
       {/* Create / Edit Lead Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <form onSubmit={handleSaveLead} className="crm-card max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
+        <div className="crm-backdrop-fade fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <form onSubmit={handleSaveLead} className="crm-card crm-modal-enter max-w-2xl w-full max-h-[88dvh] overflow-y-auto my-4 sm:my-auto p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
               <h3 className="text-lg font-bold text-[var(--ink-primary)]">
                 {editingId ? 'Edit Lead' : 'Create New Lead'}
@@ -876,7 +885,7 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
               </div>
               <div className="min-w-0">
                 <label className="crm-label">Required Service</label>
-                <input className="crm-input" placeholder="e.g. n8n Automation, AI Agent" value={form.requiredService} onChange={(e) => setForm({ ...form, requiredService: e.target.value })} />
+                <input className="crm-input" placeholder="e.g. AI Agent, Custom Web App" value={form.requiredService} onChange={(e) => setForm({ ...form, requiredService: e.target.value })} />
               </div>
               <div className="min-w-0">
                 <label className="crm-label">Budget Range</label>
@@ -907,9 +916,25 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                 <label className="crm-label">Next Follow-Up</label>
                 <input type="date" className="crm-input" value={form.nextFollowUpAt} onChange={(e) => setForm({ ...form, nextFollowUpAt: e.target.value })} />
               </div>
-              <div className="sm:col-span-2 min-w-0">
+              <div className="min-w-0">
+                <label className="crm-label">Assigned To</label>
+                <select
+                  className="crm-input"
+                  value={form.assignedToId}
+                  onChange={(e) => {
+                    const member = team.find((m) => m.id === e.target.value);
+                    setForm({ ...form, assignedToId: e.target.value, assignedToName: member?.fullName || '' });
+                  }}
+                >
+                  <option value="">Unassigned</option>
+                  {team.map((m) => (
+                    <option key={m.id} value={m.id}>{m.fullName}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="min-w-0">
                 <label className="crm-label">Tags (comma separated)</label>
-                <input className="crm-input" placeholder="whatsapp, n8n, hot" value={form.tags} onChange={(e) => setForm({ ...form, tags: e.target.value })} />
+                <input className="crm-input" placeholder="whatsapp, inbound, hot" value={form.tags} onChange={(e) => setForm({ ...form, tags: e.target.value })} />
               </div>
               <div className="sm:col-span-2 min-w-0">
                 <label className="crm-label">Project Description</label>
@@ -935,8 +960,8 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
 
       {/* CSV Import Modal */}
       {showImportModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <form onSubmit={handleImportCsv} className="crm-card max-w-xl w-full p-6 space-y-4">
+        <div className="crm-backdrop-fade fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <form onSubmit={handleImportCsv} className="crm-card crm-modal-enter max-w-xl w-full max-h-[88dvh] overflow-y-auto my-4 sm:my-auto p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold text-[var(--ink-primary)]">Import Leads from CSV</h3>
               <button type="button" onClick={() => setShowImportModal(false)}><X className="w-5 h-5 text-[var(--ink-muted)]" /></button>
@@ -949,7 +974,7 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
               rows={8}
               value={csvInput}
               onChange={(e) => setCsvInput(e.target.value)}
-              placeholder={'fullName,email,companyName,requiredService,priority\nRiya Sharma,riya@example.com,Acme Corp,n8n Workflow,high'}
+              placeholder={'fullName,email,companyName,requiredService,priority\nRiya Sharma,riya@example.com,Acme Corp,AI Agent,high'}
               className="crm-input font-mono text-xs"
             />
             <div className="flex justify-end gap-2">
@@ -962,8 +987,8 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
 
       {/* Merge Duplicate Modal */}
       {mergeSourceId && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <form onSubmit={handleMerge} className="crm-card max-w-md w-full p-6 space-y-4">
+        <div className="crm-backdrop-fade fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <form onSubmit={handleMerge} className="crm-card crm-modal-enter max-w-md w-full max-h-[88dvh] overflow-y-auto my-4 sm:my-auto p-5 sm:p-6 space-y-4">
             <h3 className="text-lg font-bold text-[var(--ink-primary)]">Merge Duplicate Lead</h3>
             <p className="text-xs text-[var(--ink-muted)]">
               Select the duplicate lead to merge into the current lead. Tags, missing contact fields, and notes are combined, and the duplicate is archived.
@@ -1127,6 +1152,30 @@ export const LeadsCrmModule: React.FC<{ onDataChanged?: () => void }> = ({ onDat
                   <p className="text-[var(--ink-primary)] font-mono">{formatShortDate(activeLead.createdAt)}</p>
                 </div>
                 <div className="min-w-0">
+                  <span className="crm-label">Assigned To</span>
+                  <select
+                    className="crm-input crm-input-sm"
+                    value={activeLead.assignedToId || ''}
+                    onChange={async (e) => {
+                      const nextId = e.target.value || null;
+                      const member = team.find((m) => m.id === e.target.value);
+                      const nextName = member?.fullName || '';
+                      const res = await adminApiFetch<{ lead: LeadRecord }>(`/api/v1/leads/${activeLead.id}`, {
+                        method: 'PATCH',
+                        body: { assignedToId: nextId, assignedToName: nextName },
+                      });
+                      setLeads((curr) => curr.map((l) => (l.id === activeLead.id ? res.lead : l)));
+                      setActiveLead(res.lead);
+                      flash(nextName ? `Assigned to ${nextName}.` : 'Lead unassigned.');
+                    }}
+                  >
+                    <option value="">Unassigned</option>
+                    {team.map((m) => (
+                      <option key={m.id} value={m.id}>{m.fullName}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="col-span-2 min-w-0">
                   <span className="crm-label">Next Follow-Up</span>
                   <p className="text-[var(--ink-primary)] font-mono">{formatShortDate(activeLead.nextFollowUpAt)}</p>
                 </div>
