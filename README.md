@@ -1,4 +1,4 @@
-# Abhinav Kumar — Portfolio, Private Admin Panel, Personal CRM & n8n Automation System
+# Abhinav Kumar — Portfolio, Private Admin Panel, Personal CRM & Native Automation OS
 
 A production-grade, single-owner business operating system connecting:
 1. **Public Portfolio Website** (root Vite + React 19 SPA)
@@ -13,7 +13,7 @@ A production-grade, single-owner business operating system connecting:
 - **Public Frontend:** `/` — preserves Abhinav Kumar's design, animations, Resume download footer button, Credentials (Experience, Skills, Certifications, Achievements), and Contact form.
 - **Private Admin Console:** `/admin-console/` (set `DISABLE_ADMIN_PREVIEW=true` when hosting `admin-app/dist` on a separate origin such as `https://admin.yourdomain.com`).
 - **Authentication:** Username + Password (`bcryptjs` 12 rounds) + RFC 6238 TOTP 2FA + 8 one-time recovery codes + lockout + rate limiting + HMAC-signed `httpOnly` session cookies. No public sign-up.
-- **API v1 & Webhooks:** `/api/v1/*` with OpenAPI 3.1 (`/api/v1/openapi.json`), SHA-256 hashed scoped API keys (`ak_live_...`), HMAC-SHA256 webhook signatures, idempotency keys, and SSRF validation on outbound n8n HTTP requests.
+- **API v1, MCP & Webhooks:** `/api/v1/*` with OpenAPI 3.1 (`/api/v1/openapi.json`), Streamable HTTP MCP Server (`/api/v1/mcp/rpc`, `/mcp`), SHA-256 hashed scoped API keys (`ak_live_...`, `mcp_live_...`), HMAC-SHA256 webhook signatures, idempotency keys, and SSRF validation on outbound HTTP requests.
 - **Backups:** Owner-authenticated `/api/v1/backups` endpoint (listing, SHA-256 verification, safe artifact downloads) + `backups/v1.0.0/` packages.
 
 ---
@@ -71,7 +71,8 @@ All external integrations display **"Pending config"** inside the Admin Panel un
 | Integration | Required Env Variables |
 |---|---|
 | Google Gemini AI | `GEMINI_API_KEY` |
-| n8n Automation Webhooks | `N8N_WEBHOOK_BASE_URL`, `N8N_WEBHOOK_SECRET` |
+| Native Automation Vault | `INTEGRATION_VAULT_KEY` / `AUTOMATION_CREDENTIALS_KEY` |
+| Third-Party OAuth Providers | `GITHUB_*`, `NOTION_*`, `SLACK_*`, `DISCORD_*`, `ZOOM_*`, `CALENDLY_*`, `DROPBOX_*`, `ONEDRIVE_*` |
 | Email (Resend or SMTP) | `RESEND_API_KEY` or `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` |
 | WhatsApp Cloud API | `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN` |
 | Payments (Razorpay / Stripe) | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` or `STRIPE_SECRET_KEY` |

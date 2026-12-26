@@ -4,11 +4,13 @@ import {
   BarChart3,
   Bell,
   BookOpen,
+  Bot,
   Briefcase,
   Check,
   CheckCheck,
   CheckSquare,
   ChevronDown,
+  Cpu,
   ExternalLink,
   Eye,
   FileSpreadsheet,
@@ -25,10 +27,12 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   PenSquare,
+  Plug,
   Plus,
   Receipt,
   Save,
   Search,
+  Server,
   Settings,
   ShieldCheck,
   Sparkles,
@@ -38,6 +42,8 @@ import {
   UserPlus,
   Users,
   UsersRound,
+  Webhook,
+  Workflow,
   X,
 } from 'lucide-react';
 import {
@@ -89,6 +95,11 @@ import { ActivityLogsModule, SettingsModule } from './components/SystemModules';
 import { AnalyticsStudioModule } from './components/AnalyticsStudioModule';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { ReportsModule } from './components/ReportsModule';
+import { IntegrationsHubModule } from './components/IntegrationsHubModule';
+import { AutomationCenterModule } from './components/AutomationCenterModule';
+import { McpServerModule } from './components/McpServerModule';
+import { AiAgentsModule } from './components/AiAgentsModule';
+import { ApiWebhooksModule, ExecutionMonitorModule } from './components/WebhooksAndExecutionModules';
 import {
   THEME_PRESETS,
   applyThemeToDocument,
@@ -139,6 +150,12 @@ const MODULE_ICONS: Record<AdminModuleId, React.ComponentType<{ className?: stri
   'knowledge-base': BookOpen,
   media: ImageIcon,
   reports: FileSpreadsheet,
+  'integrations-hub': Plug,
+  'automation-center': Workflow,
+  'ai-agents': Bot,
+  'mcp-server': Server,
+  'api-webhooks': Webhook,
+  'execution-monitor': Cpu,
   settings: Settings,
   'activity-logs': Activity,
 };
@@ -159,6 +176,8 @@ const NAV_GROUPS: NavGroupId[] = [
   'CRM & Sales',
   'Delivery',
   'AI & Intelligence',
+  'Integrations Hub',
+  'Automation',
   'System',
 ];
 
@@ -1199,6 +1218,48 @@ export default function App() {
           {activeModule === 'team' && <TeamModule role={userRole} />}
           {activeModule === 'content' && <ContentManagementModule />}
           {activeModule === 'knowledge-base' && <KnowledgeBaseModule />}
+          {activeModule === 'integrations-hub' && (
+            <IntegrationsHubModule
+              sessionToken={session.token}
+              isDark={isDark}
+              onToast={(msg) => showToast(msg)}
+            />
+          )}
+          {activeModule === 'automation-center' && (
+            <AutomationCenterModule
+              sessionToken={session.token}
+              isDark={isDark}
+              onToast={(msg) => showToast(msg)}
+            />
+          )}
+          {activeModule === 'ai-agents' && (
+            <AiAgentsModule
+              sessionToken={session.token}
+              isDark={isDark}
+              onToast={(msg) => showToast(msg)}
+            />
+          )}
+          {activeModule === 'mcp-server' && (
+            <McpServerModule
+              sessionToken={session.token}
+              isDark={isDark}
+              onToast={(msg) => showToast(msg)}
+            />
+          )}
+          {activeModule === 'api-webhooks' && (
+            <ApiWebhooksModule
+              sessionToken={session.token}
+              isDark={isDark}
+              onToast={(msg) => showToast(msg)}
+            />
+          )}
+          {activeModule === 'execution-monitor' && (
+            <ExecutionMonitorModule
+              sessionToken={session.token}
+              isDark={isDark}
+              onToast={(msg) => showToast(msg)}
+            />
+          )}
           {activeModule === 'activity-logs' && <ActivityLogsModule />}
 
           {activeModule === 'portfolio-cms' && (

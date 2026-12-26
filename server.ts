@@ -8,6 +8,10 @@ import { createAdminAndCmsBundle } from './src/server/adminRouter.ts';
 import { createBackupRouter } from './src/server/backupRouter.ts';
 import { createCrmV1Router } from './src/server/crmRouter.ts';
 import { parseAllowedOrigins } from './src/server/cmsHelpers.ts';
+import { createOAuthCallbackHandler } from './src/server/integrationsRouter.ts';
+import { handleIncomingWebhook } from './src/server/automationRouter.ts';
+import { handleMcpJsonRpc } from './src/server/mcpServerRouter.ts';
+import { startAutomationWorker } from './src/server/automationEngine.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -20,7 +24,7 @@ const SOLUTION_CRITERIA: Record<string, string> = {
   voice_ai_agent:
     'Spoken phone calls, call qualification, or voice-based AI assistant workflows.',
   business_automation:
-    'Connecting tools like n8n, Gmail, Sheets, webhooks, lead capture, or CRM follow-ups.',
+    'Connecting tools like Gmail, Sheets, webhooks, lead capture, CRM workflows, or automated follow-ups.',
   customer_support_ai:
     'Handling inbound support tickets, FAQ knowledge bots, or review management.',
   web_application:
@@ -70,6 +74,14 @@ async function createServer() {
   app.use(adminRouter);
   app.use('/api/v1/backups', createBackupRouter({ verifySessionToken }));
   app.use('/api/v1', createCrmV1Router({ store, verifySessionToken }));
+
+  // Public signed webhook ingestion & Streamable HTTP MCP endpoint (token-authenticated)
+  app.post('/api/webhooks/in/:token', handleIncomingWebhook);
+  app.post('/mcp', handleMcpJsonRpc);
+
+  // Official 3P OAuth 2.0 callback routes (with and without trailing slash)
+  const oauthCallbackHandler = createOAuthCallbackHandler();
+  app.get(['/auth/callback', '/auth/callback/'], oauthCallbackHandler);
 
   const GITHUB_USERNAME = 'a83017083-lab';
   const GITHUB_FALLBACK = {
@@ -316,6 +328,7 @@ async function createServer() {
     });
   }
 
+  startAutomationWorker(4000);
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server listening on http://0.0.0.0:${PORT}`);
   });

@@ -17,6 +17,7 @@ import {
   scoreLeadIntake,
   validateLeadPipelineFields,
 } from './leadScoring.ts';
+import { publishAutomationEvent } from './automationEngine.ts';
 
 export async function logCrmActivity(input: {
   actor: string;
@@ -331,6 +332,34 @@ export async function bridgePublicInquiryToLead(input: {
         targetId: created.id,
         detail: `Captured lead ${created.fullName} (${created.leadCode}) from portfolio form.`,
       });
+
+      // Publish persistent event to Native Automation Engine (never fails lead capture!)
+      try {
+        await publishAutomationEvent({
+          eventName: 'lead.created',
+          sourceModule: 'portfolio_contact',
+          entityType: 'lead',
+          entityId: created.id,
+          idempotencyKey: `lead.created:${input.inquiryId || created.id}`,
+          payload: {
+            leadId: created.id,
+            leadCode: created.leadCode,
+            fullName: created.fullName,
+            email: created.email,
+            phone: created.phone || '',
+            companyName: created.companyName || '',
+            requiredService: created.requiredService || '',
+            budgetRange: created.budgetRange || '',
+            projectDescription: created.projectDescription || '',
+            source: 'portfolio_contact',
+            aiImpactScore: normalized.aiImpactScore,
+            aiReady: normalized.aiReady,
+            aiTrack: normalized.aiTrack,
+          },
+        });
+      } catch (autoErr) {
+        console.error('[AutomationOutbox] Non-fatal event publish failure:', autoErr);
+      }
     }
   } catch (err) {
     console.error('Failed to save public inquiry to CRM leads:', err);

@@ -38,6 +38,12 @@ const ALL_MODULES = [
   'knowledge-base',
   'media',
   'reports',
+  'integrations-hub',
+  'automation-center',
+  'ai-agents',
+  'mcp-server',
+  'api-webhooks',
+  'execution-monitor',
   'settings',
   'activity-logs',
 ] as const;

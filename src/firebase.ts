@@ -33,6 +33,12 @@ import {
 import firebaseConfig from '../firebase-applet-config.json';
 import type { EstimatorCurrency, EstimatorTrackId } from './utils/clientEstimator';
 
+const configuredDatabaseId =
+  'firestoreDatabaseId' in firebaseConfig &&
+  typeof (firebaseConfig as { firestoreDatabaseId?: unknown }).firestoreDatabaseId === 'string'
+    ? (firebaseConfig as { firestoreDatabaseId: string }).firestoreDatabaseId
+    : undefined;
+
 const app = initializeApp(firebaseConfig);
 export const db = initializeFirestore(
   app,
@@ -40,7 +46,7 @@ export const db = initializeFirestore(
     experimentalAutoDetectLongPolling: true,
     ignoreUndefinedProperties: true,
   },
-  firebaseConfig.firestoreDatabaseId
+  configuredDatabaseId
 );
 export const auth = getAuth(app);
 

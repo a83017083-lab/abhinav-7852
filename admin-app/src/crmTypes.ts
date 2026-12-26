@@ -29,10 +29,23 @@ export type AdminModuleId =
   | 'knowledge-base'
   | 'media'
   | 'reports'
+  | 'integrations-hub'
+  | 'automation-center'
+  | 'ai-agents'
+  | 'mcp-server'
+  | 'api-webhooks'
+  | 'execution-monitor'
   | 'settings'
   | 'activity-logs';
 
-export type NavGroupId = 'Workspace' | 'CRM & Sales' | 'Delivery' | 'AI & Intelligence' | 'System';
+export type NavGroupId =
+  | 'Workspace'
+  | 'CRM & Sales'
+  | 'Delivery'
+  | 'AI & Intelligence'
+  | 'Integrations Hub'
+  | 'Automation'
+  | 'System';
 
 export interface NavItemDef {
   id: AdminModuleId;
@@ -56,6 +69,12 @@ export const ADMIN_NAV_ITEMS: NavItemDef[] = [
   { id: 'invoices', label: 'Finance & Invoices', group: 'Delivery' },
   { id: 'tasks', label: 'Tasks & Meetings', group: 'Delivery' },
   { id: 'client-requests', label: 'Client Requests', group: 'Delivery' },
+  { id: 'integrations-hub', label: 'Integrations Hub', group: 'Integrations Hub' },
+  { id: 'automation-center', label: 'Automation Center', group: 'Automation' },
+  { id: 'ai-agents', label: 'AI Agents', group: 'Automation' },
+  { id: 'mcp-server', label: 'MCP Server', group: 'Automation' },
+  { id: 'api-webhooks', label: 'API & Webhook Manager', group: 'Automation' },
+  { id: 'execution-monitor', label: 'Execution Monitor', group: 'Automation' },
   { id: 'team', label: 'Team Management', group: 'System' },
   { id: 'communications', label: 'Communication Center', group: 'AI & Intelligence' },
   { id: 'content', label: 'Content Management', group: 'AI & Intelligence' },

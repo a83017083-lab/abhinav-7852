@@ -246,12 +246,14 @@ export async function adminApiFetch<T>(
     method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     token?: string | null;
     body?: unknown;
+    headers?: Record<string, string>;
   } = {}
 ): Promise<T> {
   const base = getApiBaseUrl();
   const apiKey = (import.meta.env.VITE_ADMIN_API_KEY || '').trim();
   const headers: Record<string, string> = {
     'X-Requested-With': 'XMLHttpRequest',
+    ...(options.headers || {}),
   };
 
   if (options.body !== undefined) {

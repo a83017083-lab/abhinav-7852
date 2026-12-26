@@ -74,6 +74,9 @@ import { computeLeadTemperature, scoreLeadIntake } from './leadScoring.ts';
 import { canAccessModule, normalizeCrmRole, type CrmRole } from './rbac.ts';
 import { createAiOsRouter } from './aiOsRouter.ts';
 import { createCrmModulesRouter } from './crmModulesRouter.ts';
+import { createIntegrationsRouter } from './integrationsRouter.ts';
+import { createMcpRouter } from './mcpServerRouter.ts';
+import { createAutomationRouter } from './automationRouter.ts';
 import type { SiteContent } from '../data/siteContent.ts';
 
 interface AuthContextRequest extends Request {
@@ -2619,6 +2622,23 @@ Description: ${lead.projectDescription || 'No description'}`;
   // 13. TEAM, RETAINERS, EXPENSES, CAMPAIGNS & CLIENT REQUESTS
   // ===========================================================================
   router.use(createCrmModulesRouter(requireAdmin));
+
+  // ===========================================================================
+  // 14. INTEGRATIONS HUB, MCP SERVER, NATIVE AUTOMATION ENGINE & AI AGENTS
+  // ===========================================================================
+  const requireOwner = (req: AuthContextRequest, res: Response, next: NextFunction) => {
+    requireAdmin(req, res, () => {
+      const role = normalizeCrmRole(req.adminUser?.role);
+      if (role !== 'owner') {
+        res.status(403).json({ error: 'Owner permission required for Integrations, MCP, and Automation Engine.' });
+        return;
+      }
+      next();
+    });
+  };
+  router.use('/integrations', createIntegrationsRouter(requireOwner));
+  router.use('/mcp', createMcpRouter(requireOwner));
+  router.use(createAutomationRouter(requireOwner));
 
   // ===========================================================================
   // 16. PORTFOLIO CMS DRAFT / PREVIEW / PUBLISH (Synced cleanly with CmsStore)
