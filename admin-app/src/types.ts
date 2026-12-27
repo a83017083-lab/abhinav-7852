@@ -380,6 +380,13 @@ export interface BackendHealthStatus {
   latencyMs?: number;
   httpStatus?: number;
   reason?: string;
+  database?: {
+    configured: boolean;
+    connected: boolean;
+    mode: 'url' | 'discrete' | 'none';
+    latencyMs?: number;
+    error?: string;
+  };
 }
 
 export type AdminTabId =

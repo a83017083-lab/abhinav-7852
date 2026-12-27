@@ -2686,9 +2686,10 @@ Description: ${lead.projectDescription || 'No description'}`;
 
   router.post('/portfolio/publish', requireMod('portfolio-cms'), async (req: AuthContextRequest, res) => {
     try {
+      const actor = actorName(req);
       const [row] = await db.select().from(portfolioSettings).where(eq(portfolioSettings.id, 'primary')).limit(1);
       const draftObj = (req.body?.content ?? row?.draftContent ?? store.getContent()) as Partial<SiteContent>;
-      const saved = store.saveContent(draftObj, actorName(req));
+      const saved = store.saveContent(draftObj, actor);
       if (!saved.ok) return void res.status(400).json({ error: saved.error });
       const nextPubVer = (row?.publishedVersion ?? 0) + 1;
       const now = new Date();
@@ -2701,7 +2702,7 @@ Description: ${lead.projectDescription || 'No description'}`;
           draftVersion: row?.draftVersion ?? nextPubVer,
           publishedVersion: nextPubVer,
           lastPublishedAt: now,
-          updatedBy: actorName(req),
+          updatedBy: actor,
           updatedAt: now,
         })
         .onConflictDoUpdate({
@@ -2711,12 +2712,30 @@ Description: ${lead.projectDescription || 'No description'}`;
             publishedContent: saved.content as unknown as Record<string, unknown>,
             publishedVersion: nextPubVer,
             lastPublishedAt: now,
-            updatedBy: actorName(req),
+            updatedBy: actor,
             updatedAt: now,
           },
         });
-      await logCrmActivity({ actor: actorName(req), action: 'CMS_PUBLISHED', module: 'cms', detail: `Published portfolio version v${nextPubVer} to live site.` });
-      res.json({ ok: true, publishedVersion: nextPubVer, lastPublishedAt: now.toISOString(), content: saved.content });
+      const label =
+        typeof req.body?.sectionLabel === 'string' && req.body.sectionLabel.trim()
+          ? req.body.sectionLabel.trim()
+          : 'Portfolio Publish';
+      const auditEntry = store.logAudit(
+        actor,
+        'CONTENT_PUBLISHED',
+        label,
+        `Published portfolio version v${nextPubVer} (${saved.changedFields.length} changed field(s)).`,
+        saved.changedFields
+      );
+      await logCrmActivity({ actor, action: 'CMS_PUBLISHED', module: 'cms', detail: `Published portfolio version v${nextPubVer} to live site.` });
+      res.json({
+        ok: true,
+        publishedVersion: nextPubVer,
+        lastPublishedAt: now.toISOString(),
+        content: saved.content,
+        changedFields: saved.changedFields,
+        auditEntry,
+      });
     } catch (err) {
       dbErr(res, err, 'Failed to publish portfolio content');
     }

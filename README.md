@@ -58,9 +58,9 @@ NODE_ENV=production npm start
 
 ## Separate Production Deployment
 
-1. **Backend + Public Portfolio:** Deploy root app with `npm run build` and `npm start`. Set `DISABLE_ADMIN_PREVIEW=true` and `ADMIN_ORIGIN=https://admin.yourdomain.com`.
-2. **Private Admin Panel:** Build `admin-app/` with `VITE_API_BASE_URL=https://api.yourdomain.com` and deploy to its own private URL/project.
-3. **Database (Cloud SQL or Supabase):** Apply `docs/migrations/001_supabase_postgres.sql`. Keep discrete `SQL_*` environment variables (never expose credentials to `VITE_*` variables).
+1. **Backend + Public Portfolio:** Deploy root app with `npm run build` and `npm start` (on a Node host such as Render, Railway, Fly.io, Cloud Run, or a VPS). Set `DISABLE_ADMIN_PREVIEW=true` and `ADMIN_ORIGIN=https://admin.yourdomain.com`. If deploying the public frontend statically on Vercel (`vercel.json`), set `VITE_API_BASE_URL=https://api.yourdomain.com` pointing to the hosted Express backend (since `/api/*` is excluded from the SPA rewrite).
+2. **Private Admin Panel:** `admin-app/` is now self-contained (includes `firebase` and its local `src/lib/firebase-applet-config.json`). Install inside `admin-app/`, set `VITE_API_BASE_URL=https://api.yourdomain.com`, build with `npm run build`, and deploy `admin-app/dist` to its own private URL/project.
+3. **Database (Cloud SQL, Supabase, or Neon):** Apply `docs/migrations/001_supabase_postgres.sql` (fresh DB or idempotent full sync for all 63 tables) or `docs/migrations/002_sync_all_63_tables.sql` (upgrade from legacy 31-table v1.0.0 schema). Supports either discrete `SQL_HOST`/`SQL_PORT`/`SQL_DB_NAME`/`SQL_USER`/`SQL_PASSWORD`/`SQL_SSL` variables or a single `DATABASE_URL` URI. Never expose DB credentials in `VITE_*` variables.
 
 ---
 

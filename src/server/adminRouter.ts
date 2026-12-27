@@ -22,10 +22,15 @@ import {
 } from './cmsHelpers.ts';
 import { CmsStore, type StoredAdminAuth } from './cmsStore.ts';
 import { eq, and, sql } from 'drizzle-orm';
-import { db } from '../db/index.ts';
+import { checkDatabaseHealth, db, isSqlConfigured } from '../db/index.ts';
 import { adminUsers } from '../db/schema.ts';
 import { getAllowedModules, normalizeCrmRole, type CrmRole } from './rbac.ts';
-import { bridgePublicInquiryToLead } from './crmService.ts';
+import {
+  bridgePublicInquiryToLead,
+  syncInquiryDeleteToLead,
+  syncInquiryUpdateToLead,
+  syncPortfolioContentToDb,
+} from './crmService.ts';
 import type { AdminInquiryStatus, SiteContent } from '../data/siteContent.ts';
 
 export interface AdminSessionUser {
@@ -244,14 +249,16 @@ export function createAdminAndCmsBundle(): {
   // =========================================================================
   // PUBLIC READ-ONLY HEALTH, MEDIA & PUBLISHED CONTENT ENDPOINTS
   // =========================================================================
-  router.get('/api/health', (_req, res) => {
+  router.get('/api/health', async (_req, res) => {
     const published = store.getPublishedContent();
+    const database = await checkDatabaseHealth(2500);
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
       service: 'portfolio-cms-backend',
       timestamp: new Date().toISOString(),
       publishedProjectsCount: published.projects.length,
+      database,
     });
   });
 
@@ -524,7 +531,7 @@ export function createAdminAndCmsBundle(): {
     }
 
     // 2. Check role-scoped team accounts stored in PostgreSQL admin_users
-    if (username.length >= 2) {
+    if (username.length >= 2 && isSqlConfigured()) {
       try {
         const [teamUser] = await db
           .select()
@@ -730,8 +737,9 @@ export function createAdminAndCmsBundle(): {
   // =========================================================================
   // PROTECTED ADMIN HEALTH, DASHBOARD, CMS, VERSIONS, MEDIA & SECURITY
   // =========================================================================
-  router.get('/api/admin/health', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+  router.get('/api/admin/health', requireAdminAuth, async (req: AuthenticatedRequest, res) => {
     const content = store.getContent();
+    const database = await checkDatabaseHealth(2500);
     const publishedProjects = content.projects.filter(
       (p) => normalizePublishState(p.publishState) === 'published'
     ).length;
@@ -753,6 +761,7 @@ export function createAdminAndCmsBundle(): {
       scheduledProjects,
       nextScheduledPublish: getNextScheduledItem(content),
       mediaCount: store.listMedia().length,
+      database,
     });
   });
 
@@ -805,6 +814,8 @@ export function createAdminAndCmsBundle(): {
       result.changedFields
     );
 
+    void syncPortfolioContentToDb(result.content, actor);
+
     res.json({
       content: result.content,
       changedFields: result.changedFields,
@@ -831,6 +842,7 @@ export function createAdminAndCmsBundle(): {
       'Restored full website content from JSON backup.',
       result.changedFields
     );
+    void syncPortfolioContentToDb(result.content, actor);
     res.json({ content: result.content, auditEntry: audit });
   });
 
@@ -844,6 +856,7 @@ export function createAdminAndCmsBundle(): {
       'Reset all website sections back to verified baseline defaults.',
       ['siteContent.reset']
     );
+    void syncPortfolioContentToDb(reset, actor);
     res.json({ content: reset, auditEntry: audit });
   });
 
@@ -985,6 +998,11 @@ export function createAdminAndCmsBundle(): {
       `Set inquiry status to "${updated.status}".`,
       [`inquiries[${id}].status`, ...(typeof body.notes === 'string' ? [`inquiries[${id}].notes`] : [])]
     );
+    void syncInquiryUpdateToLead({
+      inquiryId: id,
+      status: body.status,
+      notes: typeof body.notes === 'string' ? body.notes : undefined,
+    });
     res.json({ inquiry: updated, auditEntry: audit });
   });
 
@@ -1002,6 +1020,7 @@ export function createAdminAndCmsBundle(): {
       'Deleted inquiry from inbox.',
       [`inquiries[${id}] (removed)`]
     );
+    void syncInquiryDeleteToLead(id);
     res.json({ ok: true, auditEntry: audit });
   });
 

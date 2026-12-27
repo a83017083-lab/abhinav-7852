@@ -1,5 +1,5 @@
 import { eq, and, isNull, sql } from 'drizzle-orm';
-import { db } from '../db/index.ts';
+import { db, isSqlConfigured } from '../db/index.ts';
 import {
   activityLogs,
   leads,
@@ -79,7 +79,7 @@ const INITIAL_SERVICE_CATEGORIES = [
 let seededOnce = false;
 
 export async function ensureNonDestructiveSeed(store: CmsStore): Promise<void> {
-  if (seededOnce) return;
+  if (seededOnce || !isSqlConfigured()) return;
   seededOnce = true;
 
   try {
@@ -218,6 +218,9 @@ export async function bridgePublicInquiryToLead(input: {
   aiImpactScore?: number;
   aiReady?: boolean;
 }): Promise<void> {
+  if (!isSqlConfigured()) {
+    return;
+  }
   try {
     const normalized = normalizeLeadPayload({
       inquiryId: input.inquiryId,
@@ -363,5 +366,96 @@ export async function bridgePublicInquiryToLead(input: {
     }
   } catch (err) {
     console.error('Failed to save public inquiry to CRM leads:', err);
+  }
+}
+
+function buildLeadCodeFromInquiryId(inquiryId: string): string {
+  return `INQ-${inquiryId.replace(/[^a-zA-Z0-9]/g, '').slice(-8).toUpperCase()}`;
+}
+
+export async function syncPortfolioContentToDb(
+  content: unknown,
+  actor = 'admin'
+): Promise<void> {
+  if (!isSqlConfigured() || !content || typeof content !== 'object') return;
+  try {
+    const [existing] = await db
+      .select({
+        draftVersion: portfolioSettings.draftVersion,
+        publishedVersion: portfolioSettings.publishedVersion,
+      })
+      .from(portfolioSettings)
+      .where(eq(portfolioSettings.id, 'primary'))
+      .limit(1);
+
+    const now = new Date();
+    const nextDraft = (existing?.draftVersion ?? 0) + 1;
+    const nextPub = (existing?.publishedVersion ?? 0) + 1;
+    const payload = content as Record<string, unknown>;
+
+    await db
+      .insert(portfolioSettings)
+      .values({
+        id: 'primary',
+        draftContent: payload,
+        publishedContent: payload,
+        draftVersion: nextDraft,
+        publishedVersion: nextPub,
+        lastPublishedAt: now,
+        updatedBy: actor,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: portfolioSettings.id,
+        set: {
+          draftContent: payload,
+          publishedContent: payload,
+          draftVersion: nextDraft,
+          publishedVersion: nextPub,
+          lastPublishedAt: now,
+          updatedBy: actor,
+          updatedAt: now,
+        },
+      });
+  } catch (err) {
+    console.error('Failed to sync portfolio content to PostgreSQL:', err);
+  }
+}
+
+export async function syncInquiryUpdateToLead(input: {
+  inquiryId: string;
+  status?: 'new' | 'reviewed' | 'replied' | 'archived';
+  notes?: string;
+}): Promise<void> {
+  if (!isSqlConfigured()) return;
+  try {
+    const leadCode = buildLeadCodeFromInquiryId(input.inquiryId);
+    const patch: Record<string, unknown> = { updatedAt: new Date() };
+    if (input.status === 'archived') patch.status = 'lost';
+    else if (input.status === 'replied') patch.status = 'contacted';
+    else if (input.status === 'reviewed') patch.status = 'qualified';
+    else if (input.status === 'new') patch.status = 'new';
+    if (typeof input.notes === 'string') {
+      patch.notes = input.notes.slice(0, 1000);
+    }
+    await db
+      .update(leads)
+      .set(patch)
+      .where(and(eq(leads.leadCode, leadCode), isNull(leads.deletedAt)));
+  } catch (err) {
+    console.error('Failed to sync inquiry update to PostgreSQL leads:', err);
+  }
+}
+
+export async function syncInquiryDeleteToLead(inquiryId: string): Promise<void> {
+  if (!isSqlConfigured()) return;
+  try {
+    const leadCode = buildLeadCodeFromInquiryId(inquiryId);
+    await db
+      .update(leads)
+      .set({ deletedAt: new Date(), updatedAt: new Date() })
+      .where(and(eq(leads.leadCode, leadCode), isNull(leads.deletedAt)));
+  } catch (err) {
+    console.error('Failed to soft-delete synced lead in PostgreSQL:', err);
   }
 }
