@@ -301,7 +301,7 @@ export default function App() {
     setErrorBanner(null);
     const activeRole = (activeSession.role as CrmRole) || 'owner';
     try {
-      const [data, h] = await Promise.all([
+      const [data, h, dbDraft] = await Promise.all([
         activeRole === 'owner'
           ? adminApiFetch<AdminDashboardPayload>('/api/admin/dashboard', {
               token: activeSession.token,
@@ -313,10 +313,15 @@ export default function App() {
               throw err;
             }),
         checkBackendHealth(),
+        activeRole === 'owner'
+          ? adminApiFetch<{ draftContent?: SiteContent }>('/api/v1/portfolio/draft', {
+              token: activeSession.token,
+            }).catch(() => null)
+          : Promise.resolve(null),
       ]);
       if (data) {
         setDashboard(data);
-        setDraft(data.content);
+        setDraft(dbDraft?.draftContent?.profile ? dbDraft.draftContent : data.content);
       }
       setDirty(false);
       setHealth(h);
@@ -449,24 +454,33 @@ export default function App() {
     setPublishing(true);
     setErrorBanner(null);
     try {
-      await adminApiFetch('/api/v1/portfolio/draft', {
-        method: 'PUT',
-        token: session.token,
-        body: { content: draft },
-      });
-      await adminApiFetch('/api/v1/portfolio/publish', {
-        method: 'POST',
-        token: session.token,
-      });
-      const res = await adminApiFetch<{
+      const sectionLabel = `cms-publish-${cmsSubTab}`;
+      let res: {
         content: SiteContent;
-        changedFields: string[];
+        changedFields?: string[];
         auditEntry: AuditLogEntry;
-      }>('/api/admin/content', {
-        method: 'PUT',
-        token: session.token,
-        body: { content: draft, sectionLabel: `cms-publish-${cmsSubTab}` },
-      });
+      };
+      if (health.database?.configured === false) {
+        res = await adminApiFetch<{
+          content: SiteContent;
+          changedFields: string[];
+          auditEntry: AuditLogEntry;
+        }>('/api/admin/content', {
+          method: 'PUT',
+          token: session.token,
+          body: { content: draft, sectionLabel },
+        });
+      } else {
+        res = await adminApiFetch<{
+          content: SiteContent;
+          changedFields?: string[];
+          auditEntry: AuditLogEntry;
+        }>('/api/v1/portfolio/publish', {
+          method: 'POST',
+          token: session.token,
+          body: { content: draft, sectionLabel },
+        });
+      }
       setDraft(res.content);
       setDirty(false);
       setDashboard((prev) =>
@@ -474,7 +488,9 @@ export default function App() {
           ? {
               ...prev,
               content: res.content,
-              auditLogs: [res.auditEntry, ...prev.auditLogs].slice(0, 250),
+              auditLogs: res.auditEntry
+                ? [res.auditEntry, ...prev.auditLogs].slice(0, 250)
+                : prev.auditLogs,
             }
           : prev
       );
@@ -861,18 +877,40 @@ export default function App() {
               type="button"
               onClick={() => void refreshHealth()}
               className={`hidden md:inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-mono ${
-                health.reachable
-                  ? 'border-emerald-300/80 dark:border-emerald-700/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-400'
-                  : 'border-rose-300 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-400'
+                !health.reachable
+                  ? 'border-rose-300 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-400'
+                  : health.database && !health.database.connected
+                    ? 'border-amber-300/80 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-400'
+                    : 'border-emerald-300/80 dark:border-emerald-700/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-400'
               }`}
-              title="API Health Check"
+              title={
+                !health.reachable
+                  ? health.reason || 'Backend API unreachable'
+                  : health.database?.connected
+                    ? `API & PostgreSQL connected (${health.database.mode}, ${health.database.latencyMs ?? 0}ms)`
+                    : health.database?.configured
+                      ? `API online, DB error: ${health.database.error || 'unreachable'}`
+                      : 'API online, PostgreSQL not configured'
+              }
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
-                  health.reachable ? 'bg-emerald-500' : 'bg-rose-500'
+                  !health.reachable
+                    ? 'bg-rose-500'
+                    : health.database && !health.database.connected
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-500'
                 }`}
               />
-              <span>{health.reachable ? 'API Online' : 'API Offline'}</span>
+              <span>
+                {!health.reachable
+                  ? 'API Offline'
+                  : health.database?.connected
+                    ? 'API + DB Online'
+                    : health.database?.configured
+                      ? 'API Online · DB Error'
+                      : 'API Online · No DB'}
+              </span>
             </button>
 
             {/* Quick Actions Dropdown */}

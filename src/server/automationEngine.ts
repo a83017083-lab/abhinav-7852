@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
 import { and, asc, desc, eq, ilike, isNull, lte, or, sql } from 'drizzle-orm';
-import { db } from '../db/index.ts';
+import { db, isSqlConfigured } from '../db/index.ts';
 import {
   aiAgentToolPermissions,
   aiAgents,
@@ -1291,14 +1291,28 @@ export function startAutomationWorker(intervalMs = 4000): void {
   if (workerState.timer) return;
   workerState.running = true;
   let busy = false;
+  let lastErrorAt = 0;
+  let lastSkippedNotice = false;
   workerState.timer = setInterval(async () => {
     if (busy) return;
+    if (!isSqlConfigured()) {
+      if (!lastSkippedNotice) {
+        lastSkippedNotice = true;
+        console.warn('[AutomationWorker] Database is not configured; background polling paused.');
+      }
+      return;
+    }
+    lastSkippedNotice = false;
     busy = true;
     try {
       await processNextAutomationJob();
       await runDueSchedules();
     } catch (err) {
-      console.error('[AutomationWorker] tick error:', err);
+      const now = Date.now();
+      if (now - lastErrorAt > 60_000) {
+        lastErrorAt = now;
+        console.error('[AutomationWorker] tick error (throttled 60s):', err);
+      }
     } finally {
       busy = false;
     }

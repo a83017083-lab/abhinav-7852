@@ -7,7 +7,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import firebaseConfig from '../../../firebase-applet-config.json';
+import firebaseConfig from './firebase-applet-config.json';
 
 export const GOOGLE_WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/userinfo.email',

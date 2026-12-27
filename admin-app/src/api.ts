@@ -195,6 +195,7 @@ async function fetchHealthOnce(url: string, timeoutMs: number): Promise<BackendH
       ok?: boolean;
       timestamp?: string;
       publishedProjectsCount?: number;
+      database?: BackendHealthStatus['database'];
     };
     if (!data.ok) {
       return {
@@ -209,6 +210,7 @@ async function fetchHealthOnce(url: string, timeoutMs: number): Promise<BackendH
       publishedProjectsCount: data.publishedProjectsCount,
       latencyMs: Math.round(performance.now() - started),
       httpStatus: res.status,
+      database: data.database,
     };
   } catch (err) {
     const isAbort = err instanceof DOMException && err.name === 'AbortError';
