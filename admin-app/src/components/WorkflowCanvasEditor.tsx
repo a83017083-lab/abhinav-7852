@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Copy,
   Download,
+  History,
   LayoutGrid,
   Play,
   Plus,
@@ -13,6 +14,7 @@ import {
   Trash2,
   Undo2,
   X,
+  XCircle,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -100,42 +102,49 @@ export function WorkflowCanvasEditor({
   const [running, setRunning] = useState(false);
   const [stepResults, setStepResults] = useState<Record<string, { status: string; durationMs: number; output: Record<string, unknown> }>>({});
   const [configText, setConfigText] = useState('{}');
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [versions, setVersions] = useState<Array<{ id: string; version: number; changeSummary: string; createdBy: string; createdAt: string }>>([]);
 
   const dragRef = useRef<{ key: string; startX: number; startY: number; origX: number; origY: number } | null>(null);
 
+  const loadWorkflow = async () => {
+    try {
+      const [wfRes, acctRes] = await Promise.all([
+        adminApiFetch<{
+          workflow: { name: string; description: string; category: string; status: 'active' | 'draft' | 'paused'; triggerEvent: string };
+          nodes: CanvasNode[];
+          connections: CanvasEdge[];
+        }>(`/api/v1/automations/workflows/${workflowId}`, {}, sessionToken),
+        adminApiFetch<{ accounts: ConnectedAccountOpt[] }>('/api/v1/integrations/accounts', {}, sessionToken),
+      ]);
+      setName(wfRes.workflow.name);
+      setDescription(wfRes.workflow.description || '');
+      setCategory(wfRes.workflow.category);
+      setStatus(wfRes.workflow.status);
+      setTriggerEvent(wfRes.workflow.triggerEvent);
+      setNodes(wfRes.nodes || []);
+      setEdges(wfRes.connections || []);
+      setAccounts(acctRes.accounts || []);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to load workflow graph.', 'error');
+    }
+  };
+
   useEffect(() => {
-    const load = async () => {
-      try {
-        const [wfRes, acctRes] = await Promise.all([
-          adminApiFetch<{
-            workflow: { name: string; description: string; category: string; status: 'active' | 'draft' | 'paused'; triggerEvent: string };
-            nodes: CanvasNode[];
-            connections: CanvasEdge[];
-          }>(`/api/v1/automations/workflows/${workflowId}`, {}, sessionToken),
-          adminApiFetch<{ accounts: ConnectedAccountOpt[] }>('/api/v1/integrations/accounts', {}, sessionToken),
-        ]);
-        setName(wfRes.workflow.name);
-        setDescription(wfRes.workflow.description || '');
-        setCategory(wfRes.workflow.category);
-        setStatus(wfRes.workflow.status);
-        setTriggerEvent(wfRes.workflow.triggerEvent);
-        setNodes(wfRes.nodes || []);
-        setEdges(wfRes.connections || []);
-        setAccounts(acctRes.accounts || []);
-      } catch (err) {
-        onToast(err instanceof Error ? err.message : 'Failed to load workflow graph.', 'error');
-      }
-    };
-    load();
-  }, [workflowId, sessionToken, onToast]);
+    void loadWorkflow();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workflowId, sessionToken]);
 
   const selectedNode = useMemo(() => nodes.find((n) => n.nodeKey === selectedKey) || null, [nodes, selectedKey]);
 
+  // Reset JSON editor ONLY when switching selected node key (prevents wiping edits on label/drag!)
   useEffect(() => {
-    if (selectedNode) {
-      setConfigText(JSON.stringify(selectedNode.config || {}, null, 2));
+    const node = nodes.find((n) => n.nodeKey === selectedKey);
+    if (node) {
+      setConfigText(JSON.stringify(node.config || {}, null, 2));
     }
-  }, [selectedNode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedKey]);
 
   const pushHistory = (nextNodes: CanvasNode[], nextEdges: CanvasEdge[]) => {
     setHistory((h) => [...h.slice(-20), { nodes, edges }]);
@@ -197,7 +206,7 @@ export function WorkflowCanvasEditor({
     pushHistory(next, edges);
   };
 
-  const handleMouseMove = (e: React.MouseEvent) => {
+  const handlePointerMove = (e: React.PointerEvent) => {
     if (!dragRef.current) return;
     const dx = (e.clientX - dragRef.current.startX) / zoom;
     const dy = (e.clientY - dragRef.current.startY) / zoom;
@@ -207,7 +216,28 @@ export function WorkflowCanvasEditor({
     setNodes((prev) => prev.map((n) => (n.nodeKey === targetKey ? { ...n, positionX: nx, positionY: ny } : n)));
   };
 
+  const loadVersions = async () => {
+    try {
+      const res = await adminApiFetch<{ versions: typeof versions }>(`/api/v1/automations/workflows/${workflowId}/versions`, {}, sessionToken);
+      setVersions(res.versions || []);
+      setVersionsOpen(true);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to load version history.', 'error');
+    }
+  };
+
   const handleSave = async (nextStatus?: 'active' | 'draft' | 'paused') => {
+    let nodesToSave = nodes;
+    if (selectedKey) {
+      try {
+        const parsedCfg = JSON.parse(configText || '{}');
+        nodesToSave = nodes.map((n) => (n.nodeKey === selectedKey ? { ...n, config: parsedCfg } : n));
+        setNodes(nodesToSave);
+      } catch {
+        onToast('Fix invalid JSON in the selected node config before saving.', 'error');
+        return;
+      }
+    }
     setSaving(true);
     try {
       await adminApiFetch(
@@ -220,14 +250,14 @@ export function WorkflowCanvasEditor({
             category,
             status: nextStatus || status,
             triggerEvent,
-            nodes,
+            nodes: nodesToSave,
             connections: edges,
           }),
         },
         sessionToken
       );
       if (nextStatus) setStatus(nextStatus);
-      onToast('Workflow saved and validated.', 'success');
+      onToast('Workflow saved and snapshot recorded.', 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to save workflow.', 'error');
     } finally {
@@ -323,6 +353,9 @@ export function WorkflowCanvasEditor({
           <button type="button" onClick={handleUndo} disabled={history.length === 0} className="p-1.5 rounded border border-slate-300 dark:border-slate-700 disabled:opacity-40" title="Undo"><Undo2 className="w-3.5 h-3.5" /></button>
           <button type="button" onClick={handleRedo} disabled={future.length === 0} className="p-1.5 rounded border border-slate-300 dark:border-slate-700 disabled:opacity-40" title="Redo"><Redo2 className="w-3.5 h-3.5" /></button>
           <button type="button" onClick={autoLayout} className="p-1.5 rounded border border-slate-300 dark:border-slate-700" title="Auto-layout"><LayoutGrid className="w-3.5 h-3.5" /></button>
+          <button type="button" onClick={() => void loadVersions()} className="inline-flex items-center gap-1 px-2 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700" title="Version History">
+            <History className="w-3.5 h-3.5" /> Versions
+          </button>
           <button type="button" onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))} className="p-1.5 rounded border border-slate-300 dark:border-slate-700" title="Zoom out"><ZoomOut className="w-3.5 h-3.5" /></button>
           <span className="text-[11px] w-10 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
           <button type="button" onClick={() => setZoom((z) => Math.min(1.4, Number((z + 0.1).toFixed(2))))} className="p-1.5 rounded border border-slate-300 dark:border-slate-700" title="Zoom in"><ZoomIn className="w-3.5 h-3.5" /></button>
@@ -335,7 +368,7 @@ export function WorkflowCanvasEditor({
             onClick={() => handleSave(status === 'active' ? 'paused' : 'active')}
             className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-emerald-500/40 text-emerald-700 hover:bg-emerald-500/10"
           >
-            {status === 'active' ? 'Deactivate' : 'Activate'}
+            {status === 'active' ? 'Pause' : 'Activate'}
           </button>
           <button type="button" onClick={() => handleSave()} disabled={saving} className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 dark:bg-blue-600">
             <Save className="w-3.5 h-3.5" /> {saving ? 'Saving...' : 'Save'}
@@ -376,14 +409,14 @@ export function WorkflowCanvasEditor({
           </div>
         </div>
 
-        {/* Interactive Canvas */}
+        {/* Interactive Canvas (supports Mouse + Touch Pointer Events) */}
         <div
-          className={`rounded-xl border relative overflow-auto min-h-[560px] max-h-[620px] ${
+          className={`rounded-xl border relative overflow-auto min-h-[560px] max-h-[620px] touch-none ${
             isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'
           }`}
-          onMouseMove={handleMouseMove}
-          onMouseUp={() => { dragRef.current = null; }}
-          onMouseLeave={() => { dragRef.current = null; }}
+          onPointerMove={handlePointerMove}
+          onPointerUp={() => { dragRef.current = null; }}
+          onPointerLeave={() => { dragRef.current = null; }}
         >
           {connectFrom && (
             <div className="sticky top-2 left-2 z-20 inline-flex items-center gap-2 ml-2 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs shadow">
@@ -394,15 +427,15 @@ export function WorkflowCanvasEditor({
           <div
             className="relative"
             style={{
-              width: 2250 * zoom,
-              height: 760 * zoom,
+              width: 2400 * zoom,
+              height: 900 * zoom,
               backgroundImage: isDark
                 ? 'radial-gradient(rgba(148,163,184,0.16) 1px, transparent 1px)'
                 : 'radial-gradient(rgba(100,116,139,0.22) 1px, transparent 1px)',
               backgroundSize: `${22 * zoom}px ${22 * zoom}px`,
             }}
           >
-            <div style={{ transform: `scale(${zoom})`, transformOrigin: '0 0', width: 2250, height: 760 }} className="relative">
+            <div style={{ transform: `scale(${zoom})`, transformOrigin: '0 0', width: 2400, height: 900 }} className="relative">
               {/* SVG Bezier Connections */}
               <svg className="absolute inset-0 w-full h-full pointer-events-none">
                 {edges.map((edge, idx) => {
@@ -419,10 +452,15 @@ export function WorkflowCanvasEditor({
                       <path
                         d={`M ${x1} ${y1} C ${x1 + cpx} ${y1}, ${x2 - cpx} ${y2}, ${x2} ${y2}`}
                         fill="none"
-                        stroke={isDark ? '#60a5fa' : '#475569'}
+                        stroke={edge.sourceHandle === 'false' ? '#f59e0b' : edge.sourceHandle === 'error' ? '#ef4444' : isDark ? '#60a5fa' : '#475569'}
                         strokeWidth={2}
                       />
                       <circle cx={x2} cy={y2} r={3.5} fill={isDark ? '#60a5fa' : '#475569'} />
+                      {(edge.label || edge.sourceHandle) && (
+                        <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 6} fontSize="10" textAnchor="middle" fill={isDark ? '#cbd5e1' : '#334155'}>
+                          {edge.label || edge.sourceHandle}
+                        </text>
+                      )}
                     </g>
                   );
                 })}
@@ -437,7 +475,7 @@ export function WorkflowCanvasEditor({
                   <div
                     key={node.nodeKey}
                     style={{ left: node.positionX, top: node.positionY, width: NODE_WIDTH, minHeight: NODE_HEIGHT }}
-                    onMouseDown={(e) => {
+                    onPointerDown={(e) => {
                       e.stopPropagation();
                       if (connectFrom && connectFrom !== node.nodeKey) {
                         const exists = edges.some((ed) => ed.sourceNodeKey === connectFrom && ed.targetNodeKey === node.nodeKey);
@@ -451,6 +489,8 @@ export function WorkflowCanvasEditor({
                       dragRef.current = { key: node.nodeKey, startX: e.clientX, startY: e.clientY, origX: node.positionX, origY: node.positionY };
                     }}
                     className={`absolute rounded-xl border-2 p-2.5 shadow-sm cursor-move select-none transition ${
+                      node.isDisabled ? 'opacity-50' : ''
+                    } ${
                       isDark ? 'bg-slate-900 text-slate-100' : 'bg-white text-slate-900'
                     } ${selected ? 'border-blue-600 ring-2 ring-blue-500/30' : isDark ? 'border-slate-700' : 'border-slate-300'}`}
                   >
@@ -460,12 +500,12 @@ export function WorkflowCanvasEditor({
                       </span>
                       {step && (
                         <span className={`text-[9px] font-medium flex items-center gap-0.5 ${step.status === 'success' ? 'text-emerald-600' : 'text-rose-600'}`}>
-                          <CheckCircle2 className="w-2.5 h-2.5" /> {step.durationMs}ms
+                          {step.status === 'success' ? <CheckCircle2 className="w-2.5 h-2.5" /> : <XCircle className="w-2.5 h-2.5" />} {step.durationMs}ms
                         </span>
                       )}
                     </div>
                     <div className="text-xs font-semibold truncate">{node.label}</div>
-                    <div className="text-[10px] text-slate-500 truncate">{node.nodeType}</div>
+                    <div className="text-[10px] text-slate-500 truncate">{node.nodeType}{node.isDisabled ? ' (disabled)' : ''}</div>
                   </div>
                 );
               })}
@@ -491,7 +531,7 @@ export function WorkflowCanvasEditor({
                 <div className="space-y-1 max-h-40 overflow-y-auto">
                   {edges.map((ed, i) => (
                     <div key={i} className="flex items-center justify-between text-[10px] px-2 py-1 rounded border border-slate-200 dark:border-slate-800">
-                      <span className="truncate">{ed.sourceNodeKey} → {ed.targetNodeKey}</span>
+                      <span className="truncate">{ed.sourceNodeKey} {ed.sourceHandle ? `[${ed.sourceHandle}]` : ''} → {ed.targetNodeKey}</span>
                       <button type="button" onClick={() => pushHistory(nodes, edges.filter((_, idx) => idx !== i))} className="text-rose-500 ml-1"><X className="w-3 h-3" /></button>
                     </div>
                   ))}
@@ -519,6 +559,17 @@ export function WorkflowCanvasEditor({
                   className={`w-full px-2.5 py-1.5 rounded border ${cardBg}`}
                 />
               </div>
+
+              <label className="flex items-center gap-2 cursor-pointer text-[11px]">
+                <input
+                  type="checkbox"
+                  checked={Boolean(selectedNode.isDisabled)}
+                  onChange={(e) =>
+                    setNodes((prev) => prev.map((n) => (n.nodeKey === selectedNode.nodeKey ? { ...n, isDisabled: e.target.checked } : n)))
+                  }
+                />
+                Disable node during execution
+              </label>
 
               <button
                 type="button"
@@ -580,6 +631,48 @@ export function WorkflowCanvasEditor({
           )}
         </div>
       </div>
+
+      {/* Version History & Rollback Modal */}
+      {versionsOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className={`w-full max-w-lg rounded-2xl border shadow-xl max-h-[80vh] overflow-y-auto ${cardBg}`}>
+            <div className="flex items-center justify-between p-4 border-b border-slate-200 dark:border-slate-800">
+              <h3 className="text-sm font-semibold flex items-center gap-1.5"><History className="w-4 h-4" /> Version History & Rollback</h3>
+              <button type="button" onClick={() => setVersionsOpen(false)}><X className="w-4 h-4" /></button>
+            </div>
+            <div className="p-4 divide-y divide-slate-200 dark:divide-slate-800 text-xs">
+              {versions.length === 0 ? (
+                <p className="py-6 text-center text-slate-500">No snapshots recorded yet. Save the workflow to capture v1.</p>
+              ) : (
+                versions.map((v) => (
+                  <div key={v.id} className="py-2.5 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-semibold">v{v.version} — {v.changeSummary || 'Saved snapshot'}</div>
+                      <div className="text-[11px] text-slate-500">{v.createdBy} · {new Date(v.createdAt).toLocaleString()}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await adminApiFetch(`/api/v1/automations/workflows/${workflowId}/versions/${v.version}/rollback`, { method: 'POST' }, sessionToken);
+                          setVersionsOpen(false);
+                          onToast(`Rolled back to v${v.version}.`, 'success');
+                          await loadWorkflow();
+                        } catch (err) {
+                          onToast(err instanceof Error ? err.message : 'Rollback failed', 'error');
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded border border-blue-500/40 text-blue-600 hover:bg-blue-500/10"
+                    >
+                      Rollback
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

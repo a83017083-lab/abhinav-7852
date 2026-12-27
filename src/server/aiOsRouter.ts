@@ -1,5 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
-import { and, desc, eq, isNull, or } from 'drizzle-orm';
+import { and, desc, eq, isNull, or, sql } from 'drizzle-orm';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
@@ -14,6 +14,9 @@ import {
   clientRequests,
   clients,
   communications,
+  companies,
+  crmFollowUps,
+  crmNotes,
   deals,
   expenses,
   invoiceItems,
@@ -24,6 +27,8 @@ import {
   tasks,
   teamMembers,
 } from '../db/schema.ts';
+import { redactSecrets } from './cryptoVault.ts';
+import { isValidUuid } from './sharedUtils.ts';
 import {
   buildAiSystemPrompt,
   buildDirectSqlAnswer,
@@ -94,11 +99,13 @@ async function loadAiConfig(): Promise<AiOsConfigRecord> {
   };
 }
 
-async function loadRoleFilteredSnapshot(role: CrmRole): Promise<CrmLiveSnapshot> {
+async function loadRoleFilteredSnapshot(role: CrmRole, username: string): Promise<CrmLiveSnapshot> {
   const canSeeSales = role === 'owner' || role === 'account_manager';
   const canSeeClients = role === 'owner' || role === 'account_manager' || role === 'finance';
   const canSeeDelivery = role === 'owner' || role === 'account_manager' || role === 'team_member';
   const canSeeFinance = role === 'owner' || role === 'finance';
+  const canSeeCampaigns = role === 'owner' || role === 'account_manager';
+  const canSeeTeamDirectory = role === 'owner' || role === 'account_manager';
 
   const [
     leadRows,
@@ -112,7 +119,7 @@ async function loadRoleFilteredSnapshot(role: CrmRole): Promise<CrmLiveSnapshot>
     campaignRows,
     requestRows,
     teamRows,
-    pendingProposals,
+    pendingProposalsCountRow,
   ] = await Promise.all([
     canSeeSales ? db.select().from(leads).where(isNull(leads.deletedAt)).orderBy(desc(leads.createdAt)).limit(40) : Promise.resolve([]),
     canSeeClients ? db.select().from(clients).where(isNull(clients.deletedAt)).orderBy(desc(clients.createdAt)).limit(40) : Promise.resolve([]),
@@ -122,10 +129,12 @@ async function loadRoleFilteredSnapshot(role: CrmRole): Promise<CrmLiveSnapshot>
     canSeeFinance ? db.select().from(invoices).where(isNull(invoices.deletedAt)).orderBy(desc(invoices.createdAt)).limit(40) : Promise.resolve([]),
     canSeeFinance ? db.select().from(retainers).where(isNull(retainers.deletedAt)).limit(30) : Promise.resolve([]),
     canSeeFinance ? db.select().from(expenses).where(isNull(expenses.deletedAt)).limit(40) : Promise.resolve([]),
-    canSeeDelivery ? db.select().from(campaigns).where(isNull(campaigns.deletedAt)).limit(30) : Promise.resolve([]),
+    canSeeCampaigns ? db.select().from(campaigns).where(isNull(campaigns.deletedAt)).limit(30) : Promise.resolve([]),
     canSeeDelivery ? db.select().from(clientRequests).where(isNull(clientRequests.deletedAt)).limit(40) : Promise.resolve([]),
-    db.select().from(teamMembers).where(isNull(teamMembers.deletedAt)).limit(30),
-    db.select({ id: aiActionProposals.id }).from(aiActionProposals).where(eq(aiActionProposals.status, 'pending_approval')),
+    canSeeTeamDirectory ? db.select().from(teamMembers).where(isNull(teamMembers.deletedAt)).limit(30) : Promise.resolve([]),
+    role === 'owner'
+      ? db.select({ count: sql<number>`count(*)::int` }).from(aiActionProposals).where(eq(aiActionProposals.status, 'pending_approval'))
+      : db.select({ count: sql<number>`count(*)::int` }).from(aiActionProposals).where(and(eq(aiActionProposals.status, 'pending_approval'), eq(aiActionProposals.requestedBy, username))),
   ]);
 
   return {
@@ -140,7 +149,7 @@ async function loadRoleFilteredSnapshot(role: CrmRole): Promise<CrmLiveSnapshot>
     campaigns: campaignRows,
     clientRequests: requestRows,
     teamMembers: teamRows,
-    pendingApprovalsCount: pendingProposals.length,
+    pendingApprovalsCount: pendingProposalsCountRow[0]?.count ?? 0,
   };
 }
 
@@ -178,12 +187,20 @@ function summarizeSnapshotForModel(snapshot: CrmLiveSnapshot): string {
 
 export function createAiOsRouter(requireAdmin: RequestHandler): Router {
   const router = Router();
-  router.use(requireAdmin);
+  router.use(requireAdmin, (req: AuthReq, res, next) => {
+    const role = normalizeCrmRole(req.adminUser?.role);
+    if (!role) {
+      res.status(403).json({ error: 'Invalid session role.' });
+      return;
+    }
+    if (req.adminUser) req.adminUser.role = role;
+    next();
+  });
 
   const getUser = (req: AuthReq) => ({
     username: req.adminUser?.username || 'admin',
     displayName: req.adminUser?.displayName || req.adminUser?.username || 'Admin',
-    role: normalizeCrmRole(req.adminUser?.role),
+    role: normalizeCrmRole(req.adminUser?.role)!,
   });
 
   const handleErr = (res: Response, err: unknown, label: string) => {
@@ -259,7 +276,7 @@ export function createAiOsRouter(requireAdmin: RequestHandler): Router {
   router.get('/insights', async (req: AuthReq, res) => {
     try {
       const user = getUser(req);
-      const snapshot = await loadRoleFilteredSnapshot(user.role);
+      const snapshot = await loadRoleFilteredSnapshot(user.role, user.username);
       const insights = buildInsightsSnapshot(snapshot, user.role);
       res.json({
         ...insights,
@@ -407,16 +424,20 @@ export function createAiOsRouter(requireAdmin: RequestHandler): Router {
         confidence: 'verified',
       });
 
-      // Load live role-filtered snapshot + permission-scoped memory
-      const [snapshot, memories] = await Promise.all([
-        loadRoleFilteredSnapshot(user.role),
+      // Load live role-filtered snapshot + permission-scoped memory (never load other users' untrusted memories into Owner prompt!)
+      const [snapshot, memories, recentMsgs] = await Promise.all([
+        loadRoleFilteredSnapshot(user.role, user.username),
         config.memoryEnabled
           ? db
               .select()
               .from(aiMemoryItems)
               .where(
                 user.role === 'owner'
-                  ? undefined
+                  ? or(
+                      eq(aiMemoryItems.scope, 'global'),
+                      eq(aiMemoryItems.scope, 'owner_only'),
+                      and(eq(aiMemoryItems.scope, 'user'), eq(aiMemoryItems.ownerUsername, user.username))
+                    )
                   : or(
                       eq(aiMemoryItems.scope, 'global'),
                       and(eq(aiMemoryItems.scope, 'user'), eq(aiMemoryItems.ownerUsername, user.username))
@@ -425,7 +446,18 @@ export function createAiOsRouter(requireAdmin: RequestHandler): Router {
               .orderBy(desc(aiMemoryItems.updatedAt))
               .limit(20)
           : Promise.resolve([]),
+        db
+          .select({ role: aiMessages.role, content: aiMessages.content })
+          .from(aiMessages)
+          .where(eq(aiMessages.conversationId, convId))
+          .orderBy(desc(aiMessages.createdAt))
+          .limit(8),
       ]);
+      const historyBlock = recentMsgs
+        .reverse()
+        .slice(0, -1)
+        .map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content.slice(0, 400)}`)
+        .join('\n');
 
       // Check for approval-gated action intent (never mutates DB directly!)
       const proposalIntent = detectProposalIntent(message, user.role);
@@ -476,10 +508,15 @@ export function createAiOsRouter(requireAdmin: RequestHandler): Router {
               memories,
             });
             const snapshotContext = summarizeSnapshotForModel(snapshot);
+            const safeQuestion = message.replace(/<\/?untrusted_user_query[^>]*>/gi, '[tag-stripped]');
             const interaction = await ai.interactions.create({
               model: config.defaultModel || 'gemini-helium',
               system_instruction: systemInstruction,
-              input: `VERIFIED CRM SNAPSHOT:\n${snapshotContext}\n\nUSER QUESTION:\n${message}`,
+              input: [
+                `VERIFIED CRM SNAPSHOT:\n${snapshotContext}`,
+                ...(historyBlock ? [`CONVERSATION HISTORY:\n${historyBlock}`] : []),
+                `<untrusted_user_query>\n${safeQuestion}\n</untrusted_user_query>`,
+              ].join('\n\n'),
               store: false,
             });
             const outputText = (interaction.output_text ?? '').trim();
@@ -489,7 +526,7 @@ export function createAiOsRouter(requireAdmin: RequestHandler): Router {
               confidence = outputText.includes('cannot verify') ? 'unverified' : 'verified';
             }
           } catch (aiErr) {
-            errorMessage = aiErr instanceof Error ? aiErr.message : 'Gemini API unavailable';
+            errorMessage = (aiErr instanceof Error ? aiErr.message : 'Gemini API unavailable').slice(0, 300);
             console.warn('[AI OS] Falling back to direct CRM SQL answer:', errorMessage);
           }
         }
@@ -567,143 +604,235 @@ export function createAiOsRouter(requireAdmin: RequestHandler): Router {
     const user = getUser(req);
     const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 400) : '';
     try {
-      const [proposal] = await db
-        .select()
-        .from(aiActionProposals)
-        .where(eq(aiActionProposals.id, req.params.id))
-        .limit(1);
-      if (!proposal) return void res.status(404).json({ error: 'Proposal not found.' });
-      if (proposal.status !== 'pending_approval') {
-        return void res.status(409).json({ error: `Proposal is already ${proposal.status}.` });
-      }
-      if (!canApproveAiProposal(user.role, proposal.actionType)) {
-        return void res.status(403).json({ error: 'Your role cannot approve this action type.' });
-      }
-
-      const payload = (proposal.payload ?? {}) as Record<string, unknown>;
-      let execResult: Record<string, unknown> = { ok: true };
-
-      if (proposal.actionType === 'create_task') {
-        const [created] = await db
-          .insert(tasks)
-          .values({
-            title: String(payload.title || proposal.title).slice(0, 180),
-            description: String(payload.description || '').slice(0, 2000),
-            priority: ['low', 'medium', 'high', 'urgent'].includes(String(payload.priority))
-              ? String(payload.priority)
-              : 'medium',
-            status: 'todo',
-          })
-          .returning();
-        execResult = { table: 'tasks', id: created.id, title: created.title };
-      } else if (proposal.actionType === 'create_client_request') {
-        const [created] = await db
-          .insert(clientRequests)
-          .values({
-            ticketCode: generateEntityCode('REQ'),
-            title: String(payload.title || proposal.title).slice(0, 180),
-            description: String(payload.description || '').slice(0, 2000),
-            category: String(payload.category || 'General').slice(0, 60),
-            priority: ['low', 'medium', 'high', 'urgent'].includes(String(payload.priority))
-              ? String(payload.priority)
-              : 'medium',
-            status: 'open',
-          })
-          .returning();
-        execResult = { table: 'client_requests', id: created.id, ticketCode: created.ticketCode };
-      } else if (proposal.actionType === 'create_lead') {
-        const email = String(payload.email || '').trim().toLowerCase() || `draft-${Date.now()}@example.com`;
-        const fullName = String(payload.fullName || proposal.title).slice(0, 120);
-        const qual = scoreLeadIntake({ fullName, email, requiredService: String(payload.requiredService || '') });
-        const [created] = await db
-          .insert(leads)
-          .values({
-            leadCode: generateEntityCode('LD'),
-            fullName,
-            email,
-            requiredService: String(payload.requiredService || ''),
-            source: 'ai_os_approved',
-            notes: String(payload.notes || ''),
-            priority: qual.estimatedPriority,
-            aiQualification: qual,
-          })
-          .returning();
-        execResult = { table: 'leads', id: created.id, leadCode: created.leadCode };
-      } else if (proposal.actionType === 'draft_communication') {
-        const [created] = await db
-          .insert(communications)
-          .values({
-            channel: payload.channel === 'whatsapp' ? 'whatsapp' : 'email',
-            direction: 'outbound',
-            status: 'draft',
-            recipientAddress: String(payload.recipientAddress || 'recipient@example.com'),
-            subject: String(payload.subject || 'Follow-up'),
-            body: String(payload.body || proposal.summary),
-          })
-          .returning();
-        execResult = { table: 'communications', id: created.id, status: 'draft' };
-      } else if (proposal.actionType === 'create_invoice_draft') {
-        const amount = Math.max(0, Number(payload.amount) || 0);
-        const [created] = await db
-          .insert(invoices)
-          .values({
-            invoiceNumber: generateEntityCode('INV'),
-            currency: payload.currency === 'USD' ? 'USD' : 'INR',
-            subtotal: String(amount),
-            taxRate: '0',
-            taxAmount: '0',
-            total: String(amount),
-            paymentStatus: 'draft',
-            verifiedByOwner: false,
-            notes: String(payload.description || proposal.summary),
-          })
-          .returning();
-        if (amount > 0) {
-          await db.insert(invoiceItems).values({
-            invoiceId: created.id,
-            description: String(payload.description || proposal.title).slice(0, 200),
-            quantity: '1',
-            unitPrice: String(amount),
-            amount: String(amount),
-            displayOrder: 0,
-          });
+      const outcome = await db.transaction(async (tx) => {
+        const [proposal] = await tx
+          .select()
+          .from(aiActionProposals)
+          .where(eq(aiActionProposals.id, req.params.id))
+          .limit(1);
+        if (!proposal) return { errorStatus: 404 as const, error: 'Proposal not found.' };
+        if (proposal.status !== 'pending_approval') {
+          return { errorStatus: 409 as const, error: `Proposal is already ${proposal.status}.` };
         }
-        execResult = { table: 'invoices', id: created.id, invoiceNumber: created.invoiceNumber };
+        if (!canApproveAiProposal(user.role, proposal.actionType)) {
+          return { errorStatus: 403 as const, error: 'Your role cannot approve this action type.' };
+        }
+        if (user.role !== 'owner' && proposal.requestedBy === user.username) {
+          return { errorStatus: 403 as const, error: 'Self-approval is not permitted for non-owner accounts.' };
+        }
+
+        const [claimed] = await tx
+          .update(aiActionProposals)
+          .set({ status: 'executing', updatedAt: new Date() })
+          .where(and(eq(aiActionProposals.id, proposal.id), eq(aiActionProposals.status, 'pending_approval')))
+          .returning();
+        if (!claimed) {
+          return { errorStatus: 409 as const, error: 'Proposal is already being executed.' };
+        }
+
+        const payload = (claimed.payload ?? {}) as Record<string, unknown>;
+        let execResult: Record<string, unknown> = { ok: true };
+
+        if (claimed.actionType === 'create_task') {
+          const [created] = await tx
+            .insert(tasks)
+            .values({
+              title: String(payload.title || claimed.title).slice(0, 180),
+              description: String(payload.description || '').slice(0, 2000),
+              priority: ['low', 'medium', 'high', 'urgent'].includes(String(payload.priority))
+                ? String(payload.priority)
+                : 'medium',
+              status: 'todo',
+            })
+            .returning();
+          execResult = { table: 'tasks', id: created.id, title: created.title };
+        } else if (claimed.actionType === 'create_client_request') {
+          const [created] = await tx
+            .insert(clientRequests)
+            .values({
+              ticketCode: generateEntityCode('REQ'),
+              title: String(payload.title || claimed.title).slice(0, 180),
+              description: String(payload.description || '').slice(0, 2000),
+              category: String(payload.category || 'General').slice(0, 60),
+              priority: ['low', 'medium', 'high', 'urgent'].includes(String(payload.priority))
+                ? String(payload.priority)
+                : 'medium',
+              status: 'open',
+            })
+            .returning();
+          execResult = { table: 'client_requests', id: created.id, ticketCode: created.ticketCode };
+        } else if (claimed.actionType === 'create_lead') {
+          const email = String(payload.email || '').trim().toLowerCase();
+          if (!email) throw new Error('Lead proposal requires a valid email address before approval.');
+          const fullName = String(payload.fullName || claimed.title).slice(0, 120);
+          const qual = scoreLeadIntake({ fullName, email, requiredService: String(payload.requiredService || '') });
+          const [created] = await tx
+            .insert(leads)
+            .values({
+              leadCode: generateEntityCode('LD'),
+              fullName,
+              email,
+              requiredService: String(payload.requiredService || ''),
+              source: 'ai_os_approved',
+              notes: String(payload.notes || ''),
+              priority: qual.estimatedPriority,
+              aiQualification: qual,
+            })
+            .returning();
+          execResult = { table: 'leads', id: created.id, leadCode: created.leadCode };
+        } else if (claimed.actionType === 'create_company') {
+          const [created] = await tx
+            .insert(companies)
+            .values({
+              companyCode: generateEntityCode('CO'),
+              name: String(payload.name || claimed.title).slice(0, 160),
+              industry: String(payload.industry || ''),
+              status: 'prospect',
+            })
+            .returning();
+          execResult = { table: 'companies', id: created.id, companyCode: created.companyCode };
+        } else if (claimed.actionType === 'create_client') {
+          const email = String(payload.email || '').trim().toLowerCase();
+          if (!email) throw new Error('Client proposal requires an email address.');
+          const [created] = await tx
+            .insert(clients)
+            .values({
+              clientCode: generateEntityCode('CL'),
+              fullName: String(payload.fullName || claimed.title).slice(0, 120),
+              companyName: String(payload.companyName || ''),
+              email,
+              status: 'active',
+            })
+            .returning();
+          execResult = { table: 'clients', id: created.id, clientCode: created.clientCode };
+        } else if (claimed.actionType === 'create_note') {
+          const entityId = String(payload.entityId || '');
+          if (!isValidUuid(entityId)) throw new Error('Note proposal requires valid entityId.');
+          const [created] = await tx
+            .insert(crmNotes)
+            .values({
+              entityType: String(payload.entityType || 'lead'),
+              entityId,
+              author: user.username,
+              body: String(payload.body || claimed.summary).slice(0, 4000),
+            })
+            .returning();
+          execResult = { table: 'crm_notes', id: created.id };
+        } else if (claimed.actionType === 'create_follow_up') {
+          const dueAt = payload.dueAt ? new Date(String(payload.dueAt)) : new Date(Date.now() + 24 * 3600_000);
+          const [created] = await tx
+            .insert(crmFollowUps)
+            .values({
+              entityType: String(payload.entityType || 'general'),
+              entityId: isValidUuid(String(payload.entityId || '')) ? String(payload.entityId) : null,
+              title: String(payload.title || claimed.title).slice(0, 200),
+              dueAt: Number.isNaN(dueAt.getTime()) ? new Date(Date.now() + 24 * 3600_000) : dueAt,
+              priority: ['low', 'medium', 'high', 'urgent'].includes(String(payload.priority))
+                ? String(payload.priority)
+                : 'medium',
+            })
+            .returning();
+          execResult = { table: 'crm_follow_ups', id: created.id };
+        } else if (claimed.actionType === 'update_deal_stage') {
+          const dealId = String(payload.dealId || '');
+          const stage = String(payload.stage || '');
+          if (!isValidUuid(dealId) || !stage) throw new Error('Deal stage proposal requires dealId and stage.');
+          const [upd] = await tx
+            .update(deals)
+            .set({ stage, updatedAt: new Date() })
+            .where(and(eq(deals.id, dealId), isNull(deals.deletedAt)))
+            .returning();
+          if (!upd) throw new Error('Referenced deal not found.');
+          execResult = { table: 'deals', id: upd.id, stage: upd.stage };
+        } else if (claimed.actionType === 'draft_communication') {
+          const [created] = await tx
+            .insert(communications)
+            .values({
+              channel: payload.channel === 'whatsapp' ? 'whatsapp' : 'email',
+              direction: 'outbound',
+              status: 'draft',
+              recipientAddress: String(payload.recipientAddress || '').trim(),
+              subject: String(payload.subject || 'Follow-up'),
+              body: String(payload.body || claimed.summary),
+            })
+            .returning();
+          execResult = { table: 'communications', id: created.id, status: 'draft' };
+        } else if (claimed.actionType === 'create_invoice_draft') {
+          const amount = Math.max(0, Number(payload.amount) || 0);
+          const [created] = await tx
+            .insert(invoices)
+            .values({
+              invoiceNumber: generateEntityCode('INV'),
+              currency: payload.currency === 'USD' ? 'USD' : 'INR',
+              subtotal: String(amount),
+              taxRate: '0',
+              taxAmount: '0',
+              total: String(amount),
+              paymentStatus: 'draft',
+              verifiedByOwner: false,
+              notes: String(payload.description || claimed.summary),
+            })
+            .returning();
+          if (amount > 0) {
+            await tx.insert(invoiceItems).values({
+              invoiceId: created.id,
+              description: String(payload.description || claimed.title).slice(0, 200),
+              quantity: '1',
+              unitPrice: String(amount),
+              amount: String(amount),
+              displayOrder: 0,
+            });
+          }
+          execResult = { table: 'invoices', id: created.id, invoiceNumber: created.invoiceNumber };
+        } else {
+          execResult = {
+            ok: true,
+            approvedActionType: claimed.actionType,
+            note: 'Approved by Owner. Ready for controlled dispatch.',
+          };
+        }
+
+        const [updated] = await tx
+          .update(aiActionProposals)
+          .set({
+            status: 'approved',
+            decisionBy: user.username,
+            decisionNote: note,
+            decidedAt: new Date(),
+            executionResult: execResult,
+            updatedAt: new Date(),
+          })
+          .where(eq(aiActionProposals.id, claimed.id))
+          .returning();
+
+        await tx.insert(aiAuditLogs).values({
+          actor: user.username,
+          actorRole: user.role,
+          action: 'proposal_approved',
+          contextModule: claimed.affectedEntity || 'ai-os',
+          promptSummary: `Approved ${claimed.actionType}: ${claimed.title}`,
+          groundedStatus: 'verified',
+        });
+
+        return { ok: true as const, proposal: updated, executionResult: execResult };
+      });
+
+      if ('errorStatus' in outcome && outcome.errorStatus !== undefined) {
+        res.status(outcome.errorStatus).json({ error: outcome.error });
+        return;
       }
 
-      const [updated] = await db
-        .update(aiActionProposals)
-        .set({
-          status: 'approved',
-          decisionBy: user.username,
-          decisionNote: note,
-          decidedAt: new Date(),
-          executionResult: execResult,
-          updatedAt: new Date(),
-        })
-        .where(eq(aiActionProposals.id, proposal.id))
-        .returning();
-
-      await db.insert(aiAuditLogs).values({
-        actor: user.username,
-        actorRole: user.role,
-        action: 'proposal_approved',
-        contextModule: proposal.affectedEntity || 'ai-os',
-        promptSummary: `Approved ${proposal.actionType}: ${proposal.title}`,
-        groundedStatus: 'verified',
-      });
       await logCrmActivity({
         actor: user.username,
         action: 'AI_PROPOSAL_APPROVED',
         module: 'ai-os',
-        targetType: proposal.affectedEntity || 'proposal',
-        targetId: proposal.id,
-        detail: `Approved AI OS proposal "${proposal.title}".`,
+        targetType: outcome.proposal.affectedEntity || 'proposal',
+        targetId: outcome.proposal.id,
+        detail: `Approved AI OS proposal "${outcome.proposal.title}".`,
       });
-
-      res.json({ proposal: updated, executionResult: execResult });
+      res.json({ proposal: outcome.proposal, executionResult: outcome.executionResult });
     } catch (err) {
-      handleErr(res, err, 'Failed to approve proposal');
+      res.status(400).json({ error: redactSecrets(err instanceof Error ? err.message : 'Failed to approve proposal') });
     }
   });
 

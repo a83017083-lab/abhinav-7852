@@ -4,6 +4,7 @@ import { and, desc, eq, ilike, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
 import {
+  aiActionProposals,
   automationConnections,
   automationExecutions,
   automationExecutionSteps,
@@ -24,6 +25,13 @@ import {
 import { generateApiKey, generateEntityCode, hashApiKey } from './crmHelpers.ts';
 import { ensureAutomationSeed, executeWorkflow } from './automationEngine.ts';
 import { redactSecrets } from './cryptoVault.ts';
+import {
+  executeCalendarCreateEvent,
+  executeGitHubListRepos,
+  executeGmailSearch,
+  executeGmailSend,
+  executeNotionCreatePage,
+} from './integrationConnectors.ts';
 
 const MCP_PROTOCOL_VERSION = '2025-03-26';
 
@@ -314,6 +322,15 @@ async function executeMcpToolCall(
     case 'run_automation': {
       const workflowId = String(args.workflowId || '');
       if (!isValidUuid(workflowId)) return { isError: true, content: [{ type: 'text', text: 'Invalid workflowId.' }] };
+      const [wf] = await db
+        .select({ id: automationWorkflows.id, status: automationWorkflows.status, isTemplate: automationWorkflows.isTemplate })
+        .from(automationWorkflows)
+        .where(and(eq(automationWorkflows.id, workflowId), isNull(automationWorkflows.deletedAt)))
+        .limit(1);
+      if (!wf) return { isError: true, content: [{ type: 'text', text: 'Workflow not found.' }] };
+      if (wf.isTemplate || wf.status !== 'active') {
+        return { isError: true, content: [{ type: 'text', text: 'Only active non-template workflows can be executed via MCP.' }] };
+      }
       const result = await executeWorkflow({
         workflowId,
         triggerSource: 'mcp',
@@ -332,14 +349,48 @@ async function executeMcpToolCall(
       return { content: [{ type: 'text', text: JSON.stringify({ execution: exec, steps }) }] };
     }
 
-    // Connected Integration Tools (honestly report not_connected when no authorized account exists!)
-    case 'gmail_search_emails':
-    case 'gmail_send_email':
-    case 'google_drive_search_files':
-    case 'google_calendar_create_event':
-    case 'google_sheets_add_row':
-    case 'notion_create_page':
+    case 'gmail_search_emails': {
+      const out = await executeGmailSearch(String(args.query || 'in:inbox'), Number(args.maxResults || 10), args.accountId ? String(args.accountId) : null);
+      return { isError: !out.ok, content: [{ type: 'text', text: JSON.stringify(out) }] };
+    }
+    case 'gmail_send_email': {
+      const to = String(args.to || '').trim();
+      const subject = String(args.subject || '').trim();
+      const body = String(args.body || '');
+      if (!to || !subject) return { isError: true, content: [{ type: 'text', text: 'to and subject are required.' }] };
+      const out = await executeGmailSend({ to, subject, body }, args.accountId ? String(args.accountId) : null);
+      return { isError: !out.ok, content: [{ type: 'text', text: JSON.stringify(out) }] };
+    }
+    case 'google_calendar_create_event': {
+      const out = await executeCalendarCreateEvent(
+        {
+          summary: String(args.summary || args.title || 'CRM Meeting'),
+          startIso: String(args.start || args.startIso || ''),
+          endIso: String(args.end || args.endIso || ''),
+          description: String(args.description || ''),
+          attendees: Array.isArray(args.attendees) ? args.attendees.map(String) : [],
+        },
+        args.accountId ? String(args.accountId) : null
+      );
+      return { isError: !out.ok, content: [{ type: 'text', text: JSON.stringify(out) }] };
+    }
     case 'github_list_repositories': {
+      const out = await executeGitHubListRepos(Number(args.limit || 10), args.accountId ? String(args.accountId) : null);
+      return { isError: !out.ok, content: [{ type: 'text', text: JSON.stringify(out) }] };
+    }
+    case 'notion_create_page': {
+      const out = await executeNotionCreatePage(
+        {
+          parentDatabaseId: String(args.parentDatabaseId || args.databaseId || ''),
+          title: String(args.title || ''),
+          content: String(args.content || ''),
+        },
+        args.accountId ? String(args.accountId) : null
+      );
+      return { isError: !out.ok, content: [{ type: 'text', text: JSON.stringify(out) }] };
+    }
+    case 'google_drive_search_files':
+    case 'google_sheets_add_row': {
       const [toolMeta] = await db.select().from(mcpTools).where(eq(mcpTools.name, toolName)).limit(1);
       const integrationId = toolMeta?.integrationId || '';
       const accts = await db
@@ -360,14 +411,15 @@ async function executeMcpToolCall(
         };
       }
       return {
+        isError: true,
         content: [
           {
             type: 'text',
             text: JSON.stringify({
-              status: 'account_authorized',
+              status: 'connector_pending_scope',
               integrationId,
               accountName: accts[0].accountName,
-              message: `Tool "${toolName}" matched active account "${accts[0].accountName}".`,
+              message: `Server-side token execution for ${toolName} requires storing an OAuth accessToken with matching Drive/Sheets scope in Integrations Hub.`,
             }),
           },
         ],
@@ -428,16 +480,25 @@ export async function handleMcpJsonRpc(req: Request, res: Response): Promise<voi
   await db.update(mcpClients).set({ lastUsedAt: new Date() }).where(eq(mcpClients.id, client.id));
 
   const body = req.body as { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
-  const rpcId = body?.id ?? null;
-  const method = String(body?.method || '');
-  const params = (body?.params || {}) as Record<string, unknown>;
+  if (!body || body.jsonrpc !== '2.0' || typeof body.method !== 'string') {
+    res.status(400).json({ jsonrpc: '2.0', id: body?.id ?? null, error: { code: -32600, message: 'Invalid JSON-RPC 2.0 request.' } });
+    return;
+  }
+  const rpcId = body.id ?? null;
+  const method = String(body.method || '');
+  const params = (body.params && typeof body.params === 'object' ? body.params : {}) as Record<string, unknown>;
+
+  if (client.expiresAt && new Date(client.expiresAt).getTime() <= Date.now()) {
+    res.status(401).json({ jsonrpc: '2.0', id: rpcId, error: { code: -32001, message: 'MCP client token has expired.' } });
+    return;
+  }
 
   try {
     if (method === 'initialize') {
       const result = {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
-        serverInfo: { name: serverCfg?.name || 'Vectora CRM MCP Server', version: serverCfg?.version || '1.0.0' },
+        serverInfo: { name: serverCfg?.name || 'Titan OS MCP Server', version: serverCfg?.version || '2.0.0' },
       };
       await db.insert(mcpExecutionLogs).values({
         clientId: client.id,
@@ -461,10 +522,14 @@ export async function handleMcpJsonRpc(req: Request, res: Response): Promise<voi
       return;
     }
 
+    const clientAllowedTools = new Set(Array.isArray(client.allowedTools) ? client.allowedTools : []);
+    const hasWildcardTool = clientAllowedTools.has('*');
+    const isToolAuthorized = (name: string) => hasWildcardTool || clientAllowedTools.has(name);
+
     if (method === 'tools/list') {
-      const allowedSet = new Set(Array.isArray(client.allowedTools) ? client.allowedTools : []);
       const allTools = await db.select().from(mcpTools).where(eq(mcpTools.isEnabled, true));
-      const filtered = allTools.filter((t) => allowedSet.size === 0 || allowedSet.has(t.name));
+      // Fail-closed: empty allowedTools grants ZERO tools (owner must explicitly grant tools or '*')
+      const filtered = allTools.filter((t) => isToolAuthorized(t.name));
       const result = {
         tools: filtered.map((t) => ({
           name: t.name,
@@ -477,7 +542,7 @@ export async function handleMcpJsonRpc(req: Request, res: Response): Promise<voi
         clientName: client.name,
         method,
         status: 'success',
-        outputSummary: `Listed ${filtered.length} tools`,
+        outputSummary: `Listed ${filtered.length} authorized tools`,
         durationMs: Date.now() - started,
       });
       res.json({ jsonrpc: '2.0', id: rpcId, result });
@@ -486,7 +551,11 @@ export async function handleMcpJsonRpc(req: Request, res: Response): Promise<voi
 
     if (method === 'tools/call') {
       const toolName = String(params.name || '').trim();
-      const toolArgs = (params.arguments && typeof params.arguments === 'object' ? params.arguments : {}) as Record<string, unknown>;
+      const rawArgs = (params.arguments && typeof params.arguments === 'object' ? params.arguments : {}) as Record<string, unknown>;
+      // Strip any untrusted client-supplied _approved flag!
+      const toolArgs = { ...rawArgs };
+      delete toolArgs._approved;
+
       const [toolMeta] = await db.select().from(mcpTools).where(eq(mcpTools.name, toolName)).limit(1);
 
       if (!toolMeta || !toolMeta.isEnabled) {
@@ -508,8 +577,17 @@ export async function handleMcpJsonRpc(req: Request, res: Response): Promise<voi
         return;
       }
 
-      const allowedSet = new Set(Array.isArray(client.allowedTools) ? client.allowedTools : []);
-      if (allowedSet.size > 0 && !allowedSet.has(toolName)) {
+      if (!isToolAuthorized(toolName)) {
+        await db.insert(mcpExecutionLogs).values({
+          clientId: client.id,
+          clientName: client.name,
+          method,
+          toolName,
+          status: 'denied',
+          inputSummary: redactSecrets(toolArgs),
+          errorMessage: 'Client is not authorized for this tool.',
+          durationMs: Date.now() - started,
+        });
         res.json({
           jsonrpc: '2.0',
           id: rpcId,
@@ -518,15 +596,30 @@ export async function handleMcpJsonRpc(req: Request, res: Response): Promise<voi
         return;
       }
 
-      if (toolMeta.requiresApproval && serverCfg?.requireApprovalForWrites && toolArgs._approved !== true) {
+      // Server-side approval queue: clients CANNOT self-approve sensitive tools!
+      if (toolMeta.requiresApproval && serverCfg?.requireApprovalForWrites) {
+        const [proposal] = await db
+          .insert(aiActionProposals)
+          .values({
+            requestedBy: `mcp:${client.name}`,
+            requestedRole: 'mcp_client',
+            actionType: 'mcp_tool_call',
+            title: `MCP Tool Request: ${toolName}`,
+            summary: `External MCP client "${client.name}" requested execution of approval-gated tool "${toolName}".`,
+            affectedEntity: toolMeta.category,
+            payload: { toolName, arguments: redactSecrets(toolArgs), clientId: client.id },
+            status: 'pending_approval',
+          })
+          .returning({ id: aiActionProposals.id });
+
         await db.insert(mcpExecutionLogs).values({
           clientId: client.id,
           clientName: client.name,
           method,
           toolName,
-          status: 'approval_required',
+          status: 'pending_approval',
           inputSummary: redactSecrets(toolArgs),
-          outputSummary: 'Blocked pending explicit approval flag.',
+          outputSummary: `Queued approval proposal ${proposal?.id || ''}`,
           durationMs: Date.now() - started,
         });
         res.json({
@@ -534,7 +627,16 @@ export async function handleMcpJsonRpc(req: Request, res: Response): Promise<voi
           id: rpcId,
           result: {
             isError: true,
-            content: [{ type: 'text', text: `Tool "${toolName}" requires explicit approval before execution.` }],
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  status: 'pending_approval',
+                  proposalId: proposal?.id,
+                  message: `Tool "${toolName}" requires Owner approval in Titan OS Approvals queue.`,
+                }),
+              },
+            ],
           },
         });
         return;
@@ -554,7 +656,7 @@ export async function handleMcpJsonRpc(req: Request, res: Response): Promise<voi
         status: output.isError ? 'error' : 'success',
         inputSummary: redactSecrets(toolArgs),
         outputSummary: redactSecrets(output.content[0]?.text || '').slice(0, 500),
-        errorMessage: output.isError ? output.content[0]?.text || '' : '',
+        errorMessage: output.isError ? redactSecrets(output.content[0]?.text || '') : '',
         durationMs: Date.now() - started,
       });
 
@@ -562,32 +664,38 @@ export async function handleMcpJsonRpc(req: Request, res: Response): Promise<voi
       return;
     }
 
+    const allowedResources = new Set(Array.isArray(client.allowedResources) ? client.allowedResources : []);
+    const allResources = [
+      { uri: 'crm://schema', name: 'CRM Safe Schema Summary', mimeType: 'application/json' },
+      { uri: 'crm://services', name: 'Active Services Catalog', mimeType: 'application/json' },
+      { uri: 'crm://automations', name: 'Native Automations List', mimeType: 'application/json' },
+      { uri: 'crm://integrations', name: 'Connected Integrations Status', mimeType: 'application/json' },
+    ];
+
     if (method === 'resources/list') {
-      res.json({
-        jsonrpc: '2.0',
-        id: rpcId,
-        result: {
-          resources: [
-            { uri: 'crm://schema', name: 'CRM Safe Schema Summary', mimeType: 'application/json' },
-            { uri: 'crm://services', name: 'Active Services Catalog', mimeType: 'application/json' },
-            { uri: 'crm://automations', name: 'Native Automations List', mimeType: 'application/json' },
-            { uri: 'crm://integrations', name: 'Connected Integrations Status', mimeType: 'application/json' },
-          ],
-        },
-      });
+      const visible = allResources.filter((r) => allowedResources.has('*') || allowedResources.has(r.uri));
+      res.json({ jsonrpc: '2.0', id: rpcId, result: { resources: visible } });
       return;
     }
 
     if (method === 'resources/read') {
       const uri = String(params.uri || '');
+      if (!allowedResources.has('*') && !allowedResources.has(uri)) {
+        res.json({ jsonrpc: '2.0', id: rpcId, error: { code: -32003, message: `Resource access denied: ${uri}` } });
+        return;
+      }
       let data: unknown = null;
       if (uri === 'crm://schema') {
         data = {
-          entities: ['leads', 'clients', 'tasks', 'projects', 'deals', 'proposals', 'invoices', 'automation_workflows'],
+          entities: ['leads', 'companies', 'clients', 'contacts', 'deals', 'tasks', 'projects', 'follow_ups', 'proposals', 'invoices', 'automation_workflows'],
           note: 'Raw SQL and credential tables are strictly excluded from MCP exposure.',
         };
       } else if (uri === 'crm://services') {
-        data = await db.select({ id: services.id, title: services.title, category: services.category, priceRange: services.priceRange }).from(services).limit(50);
+        data = await db
+          .select({ id: services.id, title: services.title, category: services.category, priceRange: services.priceRange })
+          .from(services)
+          .where(and(eq(services.isPublished, true), isNull(services.deletedAt)))
+          .limit(50);
       } else if (uri === 'crm://automations') {
         data = await db
           .select({ id: automationWorkflows.id, name: automationWorkflows.name, category: automationWorkflows.category, status: automationWorkflows.status })
@@ -707,7 +815,7 @@ export function createMcpRouter(requireOwner: RequestHandler): Router {
     if (!parsed.success) return void res.status(400).json({ error: 'Invalid MCP client payload.' });
 
     const { rawKey, keyPrefix, keyHash } = generateApiKey('mcp_live');
-    const approved = parsed.data.autoApprove !== false;
+    const approved = parsed.data.autoApprove === true;
     const [created] = await db
       .insert(mcpClients)
       .values({
@@ -718,6 +826,7 @@ export function createMcpRouter(requireOwner: RequestHandler): Router {
         status: approved ? 'approved' : 'pending',
         allowedTools: parsed.data.allowedTools || [],
         rateLimitPerMinute: parsed.data.rateLimitPerMinute || 60,
+        expiresAt: new Date(Date.now() + 90 * 24 * 60 * 60_000),
         approvedAt: approved ? new Date() : null,
       })
       .returning({

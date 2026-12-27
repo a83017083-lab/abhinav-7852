@@ -184,8 +184,30 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   }
 }
 
+export async function hashPasswordAsync(password: string): Promise<string> {
+  return bcrypt.hash(password, BCRYPT_ROUNDS);
+}
+
+export async function verifyPasswordAsync(password: string, storedHash: string): Promise<boolean> {
+  if (!storedHash || typeof storedHash !== 'string') {
+    return false;
+  }
+  if (
+    storedHash.startsWith('$2a$') ||
+    storedHash.startsWith('$2b$') ||
+    storedHash.startsWith('$2y$')
+  ) {
+    try {
+      return await bcrypt.compare(password, storedHash);
+    } catch {
+      return false;
+    }
+  }
+  return verifyPassword(password, storedHash);
+}
+
 export function parseCookieHeader(cookieHeader: string | undefined): Record<string, string> {
-  const result: Record<string, string> = {};
+  const result = Object.create(null) as Record<string, string>;
   if (!cookieHeader || typeof cookieHeader !== 'string') return result;
   for (const part of cookieHeader.split(';')) {
     const eqIdx = part.indexOf('=');
@@ -351,7 +373,7 @@ export function isSafePublicUrl(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed) return true;
   if (trimmed.startsWith('/')) {
-    return !trimmed.startsWith('//') && !/[\r\n\0]/.test(trimmed);
+    return !trimmed.startsWith('//') && !trimmed.startsWith('/\\') && !/[\r\n\0\\]/.test(trimmed);
   }
   try {
     const parsed = new URL(trimmed);
@@ -365,15 +387,38 @@ export class SlidingWindowLimiter {
   private readonly hits = new Map<string, number[]>();
   private readonly maxAttempts: number;
   private readonly windowMs: number;
+  private readonly maxKeys: number;
 
-  constructor(maxAttempts: number, windowMs: number) {
+  constructor(maxAttempts: number, windowMs: number, maxKeys = 5000) {
     this.maxAttempts = maxAttempts;
     this.windowMs = windowMs;
+    this.maxKeys = maxKeys;
+  }
+
+  private prune(nowMs: number): void {
+    const cutoff = nowMs - this.windowMs;
+    for (const [k, timestamps] of this.hits.entries()) {
+      const fresh = timestamps.filter((ts) => ts > cutoff);
+      if (fresh.length === 0) {
+        this.hits.delete(k);
+      } else {
+        this.hits.set(k, fresh);
+      }
+    }
+    while (this.hits.size >= this.maxKeys) {
+      const oldestKey = this.hits.keys().next().value;
+      if (!oldestKey) break;
+      this.hits.delete(oldestKey);
+    }
   }
 
   check(key: string, nowMs: number = Date.now()): { allowed: boolean; retryAfterSec: number } {
     const cutoff = nowMs - this.windowMs;
     const recent = (this.hits.get(key) ?? []).filter((ts) => ts > cutoff);
+    if (recent.length === 0) {
+      this.hits.delete(key);
+      return { allowed: true, retryAfterSec: 0 };
+    }
     if (recent.length >= this.maxAttempts) {
       const oldest = recent[0];
       const retryAfterSec = Math.max(1, Math.ceil((oldest + this.windowMs - nowMs) / 1000));
@@ -385,6 +430,9 @@ export class SlidingWindowLimiter {
   }
 
   recordFailure(key: string, nowMs: number = Date.now()): void {
+    if (this.hits.size >= this.maxKeys) {
+      this.prune(nowMs);
+    }
     const cutoff = nowMs - this.windowMs;
     const recent = (this.hits.get(key) ?? []).filter((ts) => ts > cutoff);
     recent.push(nowMs);

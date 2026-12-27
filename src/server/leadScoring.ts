@@ -161,10 +161,6 @@ export function normalizeLeadPayload(raw: RawLeadPipelineInput): NormalizedLeadI
     notes,
     tags,
     aiTrack: typeof raw.aiTrack === 'string' && raw.aiTrack.trim() ? str(raw.aiTrack, 80) : undefined,
-    aiImpactScore:
-      typeof raw.aiImpactScore === 'number' && Number.isFinite(raw.aiImpactScore)
-        ? Math.max(0, Math.min(100, Math.round(raw.aiImpactScore)))
-        : undefined,
     aiReady: typeof raw.aiReady === 'boolean' ? raw.aiReady : undefined,
     inquiryId: typeof raw.inquiryId === 'string' && raw.inquiryId.trim() ? str(raw.inquiryId, 120) : undefined,
     dedupeKey,
@@ -214,16 +210,16 @@ export function dedupeLeadBatch<T extends { dedupeKey: string }>(
 function detectBudgetScore(budgetText: string): number {
   if (!budgetText) return 0;
   const lower = budgetText.toLowerCase();
-  if (/enterprise|retainer|₹\s*2l|₹\s*3l|₹\s*5l|2,00,000|5,00,000|\$\s*5k|\$\s*10k|\$\s*15k|\$\s*20k|10000|20000/i.test(lower)) {
+  if (/\b(?:enterprise|retainer)\b|₹\s*(?:2|3|4|5|10)\s*l\b|2,00,000|5,00,000|\$\s*(?:5|10|15|20)k\b|\b(?:10000|20000)\b/i.test(lower)) {
     return 24;
   }
-  if (/₹\s*1l|₹\s*75|1,00,000|75,000|50k|\$\s*2k|\$\s*3k|\$\s*4k|3000|5000/i.test(lower)) {
+  if (/₹\s*1\s*l\b|₹\s*75\s*k?\b|1,00,000|75,000|\b50k\b|\$\s*(?:2|3|4)k\b|\b(?:3000|5000)\b/i.test(lower)) {
     return 18;
   }
-  if (/₹\s*25|₹\s*30|₹\s*40|25,000|30,000|\$\s*1k|\$\s*1,000|1000|1500/i.test(lower)) {
+  if (/₹\s*(?:25|30|40)\s*k?\b|25,000|30,000|\$\s*1k\b|\$\s*1,000|\b(?:1000|1500)\b/i.test(lower)) {
     return 12;
   }
-  const numericMatches = lower.replace(/,/g, '').match(/\d+/g);
+  const numericMatches = lower.replace(/,/g, '').match(/\b\d+\b/g);
   if (numericMatches) {
     const maxNum = Math.max(...numericMatches.map((n) => Number(n) || 0));
     if (maxNum >= 100000) return 22;

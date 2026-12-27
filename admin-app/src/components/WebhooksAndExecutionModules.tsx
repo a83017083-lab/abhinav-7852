@@ -11,6 +11,7 @@ import {
   Webhook,
   X,
 } from 'lucide-react';
+import { getApiBaseUrl } from '../api';
 import { moduleApiFetch as adminApiFetch } from './moduleApiFetch';
 import { formatShortDate } from '../crmTypes';
 
@@ -52,6 +53,7 @@ export function ApiWebhooksModule({
     events: 'lead.created',
     signingSecret: '',
   });
+  const apiOrigin = getApiBaseUrl() || (typeof window !== 'undefined' ? window.location.origin : '');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -83,7 +85,7 @@ export function ApiWebhooksModule({
             name: form.name.trim(),
             direction: form.direction,
             endpointUrl: form.direction === 'outgoing' ? form.endpointUrl.trim() : undefined,
-            httpMethod: form.httpMethod,
+            httpMethod: form.direction === 'incoming' ? 'POST' : form.httpMethod,
             events: form.events.split(',').map((s) => s.trim()).filter(Boolean),
             signingSecret: form.signingSecret.trim() || undefined,
           }),
@@ -151,8 +153,8 @@ export function ApiWebhooksModule({
                   <tr key={w.id}>
                     <td className="px-4 py-3">
                       <div className="font-semibold flex items-center gap-1.5"><Webhook className="w-3.5 h-3.5 text-blue-600" /> {w.name}</div>
-                      <code className={`text-[10px] ${mutedText}`}>
-                        {w.direction === 'incoming' ? `${window.location.origin}/api/webhooks/in/${w.webhookToken}` : w.endpointUrl}
+                      <code className={`text-[10px] break-all ${mutedText}`}>
+                        {w.direction === 'incoming' ? `${apiOrigin}/api/webhooks/in/${w.webhookToken}` : w.endpointUrl}
                       </code>
                     </td>
                     <td className="px-4 py-3">{w.direction} ({w.httpMethod})</td>
@@ -192,12 +194,21 @@ export function ApiWebhooksModule({
               <div>
                 <label className="block font-medium mb-1">Direction</label>
                 <select value={form.direction} onChange={(e) => setForm({ ...form, direction: e.target.value as 'incoming' | 'outgoing' })} className={`w-full px-3 py-2 rounded-lg border ${cardBg}`}>
-                  <option value="incoming">Incoming (generates signed endpoint URL)</option>
+                  <option value="incoming">Incoming (generates signed POST URL)</option>
                   <option value="outgoing">Outgoing (SSRF-protected HTTPS target)</option>
                 </select>
               </div>
               {form.direction === 'outgoing' && (
-                <div><label className="block font-medium mb-1">Target URL</label><input type="url" required value={form.endpointUrl} onChange={(e) => setForm({ ...form, endpointUrl: e.target.value })} placeholder="https://example.com/hook" className={`w-full px-3 py-2 rounded-lg border ${cardBg}`} /></div>
+                <>
+                  <div><label className="block font-medium mb-1">HTTP Method</label>
+                    <select value={form.httpMethod} onChange={(e) => setForm({ ...form, httpMethod: e.target.value })} className={`w-full px-3 py-2 rounded-lg border ${cardBg}`}>
+                      <option value="POST">POST</option>
+                      <option value="PUT">PUT</option>
+                      <option value="PATCH">PATCH</option>
+                    </select>
+                  </div>
+                  <div><label className="block font-medium mb-1">Target URL</label><input type="url" required value={form.endpointUrl} onChange={(e) => setForm({ ...form, endpointUrl: e.target.value })} placeholder="https://example.com/hook" className={`w-full px-3 py-2 rounded-lg border ${cardBg}`} /></div>
+                </>
               )}
               <div><label className="block font-medium mb-1">Events (comma-separated)</label><input type="text" value={form.events} onChange={(e) => setForm({ ...form, events: e.target.value })} className={`w-full px-3 py-2 rounded-lg border font-mono ${cardBg}`} /></div>
               <div><label className="block font-medium mb-1">HMAC Signing Secret (optional, encrypted)</label><input type="password" value={form.signingSecret} onChange={(e) => setForm({ ...form, signingSecret: e.target.value })} className={`w-full px-3 py-2 rounded-lg border font-mono ${cardBg}`} /></div>
@@ -310,7 +321,7 @@ export function ExecutionMonitorModule({
             onClick={async () => { await adminApiFetch('/api/v1/executions/queue/flush', { method: 'POST' }, sessionToken); load(); }}
             className={`px-3 py-1.5 text-xs font-medium rounded-lg border ${cardBg}`}
           >
-            Process Next Job
+            Flush Queue Batch
           </button>
           <button type="button" onClick={load} className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border ${cardBg}`}>
             <RefreshCw className="w-3.5 h-3.5" /> Refresh
@@ -363,43 +374,54 @@ export function ExecutionMonitorModule({
         <div className="py-12 flex justify-center"><Loader2 className="w-5 h-5 animate-spin text-slate-400" /></div>
       ) : (
         <div className={`rounded-xl border overflow-hidden ${cardBg}`}>
-          <table className="w-full text-xs text-left">
-            <thead className={isDark ? 'bg-slate-800/60' : 'bg-slate-50'}>
-              <tr>
-                <th className="px-4 py-2.5">Workflow</th>
-                <th className="px-4 py-2.5">Trigger</th>
-                <th className="px-4 py-2.5">Status</th>
-                <th className="px-4 py-2.5">Duration</th>
-                <th className="px-4 py-2.5">Time</th>
-                <th className="px-4 py-2.5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {executions.length === 0 ? (
-                <tr><td colSpan={6} className={`px-4 py-8 text-center ${mutedText}`}>No executions yet. Submit the portfolio contact form or run a workflow test.</td></tr>
-              ) : (
-                executions.map((ex) => (
-                  <tr key={ex.id}>
-                    <td className="px-4 py-3 font-medium">{ex.workflowName || 'Workflow'}</td>
-                    <td className="px-4 py-3">{ex.triggerSource}</td>
-                    <td className="px-4 py-3">{ex.status}</td>
-                    <td className="px-4 py-3 tabular-nums">{ex.durationMs}ms</td>
-                    <td className={`px-4 py-3 ${mutedText}`}>{formatShortDate(ex.createdAt)}</td>
-                    <td className="px-4 py-3 text-right space-x-2">
-                      <button type="button" onClick={() => inspectSteps(ex.id)} className="text-blue-600 hover:underline">Steps</button>
-                      <button
-                        type="button"
-                        onClick={async () => { await adminApiFetch(`/api/v1/executions/${ex.id}/retry`, { method: 'POST' }, sessionToken); load(); }}
-                        className="text-slate-600 hover:underline"
-                      >
-                        Retry
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className={isDark ? 'bg-slate-800/60' : 'bg-slate-50'}>
+                <tr>
+                  <th className="px-4 py-2.5">Workflow</th>
+                  <th className="px-4 py-2.5">Trigger</th>
+                  <th className="px-4 py-2.5">Status</th>
+                  <th className="px-4 py-2.5">Duration</th>
+                  <th className="px-4 py-2.5">Time</th>
+                  <th className="px-4 py-2.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {executions.length === 0 ? (
+                  <tr><td colSpan={6} className={`px-4 py-8 text-center ${mutedText}`}>No executions yet. Submit the portfolio contact form or run a workflow test.</td></tr>
+                ) : (
+                  executions.map((ex) => (
+                    <tr key={ex.id}>
+                      <td className="px-4 py-3 font-medium">{ex.workflowName || 'Workflow'}</td>
+                      <td className="px-4 py-3">{ex.triggerSource}</td>
+                      <td className="px-4 py-3">{ex.status}</td>
+                      <td className="px-4 py-3 tabular-nums">{ex.durationMs}ms</td>
+                      <td className={`px-4 py-3 ${mutedText}`}>{formatShortDate(ex.createdAt)}</td>
+                      <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                        <button type="button" onClick={() => inspectSteps(ex.id)} className="text-blue-600 hover:underline">Steps</button>
+                        {ex.status === 'running' && (
+                          <button
+                            type="button"
+                            onClick={async () => { await adminApiFetch(`/api/v1/executions/${ex.id}/cancel`, { method: 'POST' }, sessionToken); load(); }}
+                            className="text-amber-600 hover:underline"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={async () => { await adminApiFetch(`/api/v1/executions/${ex.id}/retry`, { method: 'POST' }, sessionToken); load(); }}
+                          className="text-slate-600 hover:underline"
+                        >
+                          Retry
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

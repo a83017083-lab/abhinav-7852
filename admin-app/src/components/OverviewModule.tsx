@@ -22,12 +22,16 @@ import {
   Minus,
   Plus,
   Receipt,
+  Server,
+  ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   TrendingUp,
   UserPlus,
   Users,
 } from 'lucide-react';
 import { adminApiFetch } from '../api';
+import { fetchServerPreferences, persistServerPreferences } from '../theme';
 import {
   ROLE_LABELS,
   formatMoney,
@@ -236,8 +240,45 @@ export const OverviewModule: React.FC<{
 
   const [overview, setOverview] = useState<DashboardOverviewData | null>(null);
   const [analytics, setAnalytics] = useState<AnalyticsPayload | null>(null);
+  const [sysHealth, setSysHealth] = useState<{
+    ok: boolean;
+    uptimeSeconds: number;
+    database?: { connected: boolean; latencyMs: number; pool?: { totalCount?: number; idleCount?: number; waitingCount?: number } };
+  } | null>(null);
+  const [autoMetrics, setAutoMetrics] = useState<{
+    workflowsTotal: number;
+    workflowsActive: number;
+    executionsTotal: number;
+    executionsSucceeded: number;
+    executionsFailed: number;
+    avgDurationMs: number;
+    queuePending: number;
+    deadLetterCount: number;
+    worker?: { running?: boolean; lastTickAt?: string | null };
+  } | null>(null);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [hiddenWidgets, setHiddenWidgets] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void fetchServerPreferences().then((prefs) => {
+      const hidden = prefs.dashboardLayout?.hiddenOverviewWidgets;
+      if (Array.isArray(hidden)) {
+        setHiddenWidgets(hidden.filter((x): x is string => typeof x === 'string'));
+      }
+    });
+  }, []);
+
+  const toggleWidget = (widgetId: string) => {
+    setHiddenWidgets((prev) => {
+      const next = prev.includes(widgetId) ? prev.filter((id) => id !== widgetId) : [...prev, widgetId];
+      void persistServerPreferences({ dashboardLayout: { hiddenOverviewWidgets: next } });
+      return next;
+    });
+  };
+
+  const isWidgetVisible = (widgetId: string) => !hiddenWidgets.includes(widgetId);
 
   const selectSection = (next: OverviewSection, scrollTop = false) => {
     if (next !== section) {
@@ -275,14 +316,36 @@ export const OverviewModule: React.FC<{
         qs.set('to', to);
       }
       const canViewAnalytics = role !== 'team_member';
-      const [ov, an] = await Promise.all([
+      const [ov, an, healthRes, autoRes] = await Promise.all([
         adminApiFetch<DashboardOverviewData>('/api/v1/dashboard'),
         canViewAnalytics
           ? adminApiFetch<AnalyticsPayload>(`/api/v1/analytics?${qs.toString()}`).catch(() => null)
           : Promise.resolve(null),
+        adminApiFetch<{
+          ok: boolean;
+          uptimeSeconds: number;
+          database?: { connected: boolean; latencyMs: number; pool?: { totalCount?: number; idleCount?: number; waitingCount?: number } };
+        }>('/api/health').catch(() => null),
+        role === 'owner'
+          ? adminApiFetch<{
+              metrics?: {
+                workflowsTotal: number;
+                workflowsActive: number;
+                executionsTotal: number;
+                executionsSucceeded: number;
+                executionsFailed: number;
+                avgDurationMs: number;
+                queuePending: number;
+                deadLetterCount: number;
+                worker?: { running?: boolean; lastTickAt?: string | null };
+              };
+            }>('/api/v1/automations/overview').catch(() => null)
+          : Promise.resolve(null),
       ]);
       setOverview(ov);
       setAnalytics(an);
+      setSysHealth(healthRes);
+      setAutoMetrics(autoRes?.metrics ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load dashboard data.');
     } finally {
@@ -513,7 +576,7 @@ export const OverviewModule: React.FC<{
             </div>
 
             {/* 4 Headline KPIs (when analytics available) OR Role-scoped live stat strip */}
-            {headlineKpis.length > 0 ? (
+            {isWidgetVisible('kpis') && (headlineKpis.length > 0 ? (
               <div className="crm-stagger grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                 {headlineKpis.map((def) => (
                   <KpiCard
@@ -545,50 +608,114 @@ export const OverviewModule: React.FC<{
                   <p className="text-2xl font-extrabold tabular-nums mt-1">{overview.stats.openClientRequests ?? 0}</p>
                 </button>
               </div>
-            )}
+            ))}
 
             {/* Business Health & Finance / Operations Strip */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
-              {(role === 'owner' || role === 'finance') && (
-                <>
-                  <button type="button" onClick={() => onNavigate('invoices')} className="crm-card p-4 text-left hover:border-[var(--accent)] cursor-pointer">
-                    <p className="text-[11px] font-mono uppercase text-[var(--ink-muted)]">Monthly Revenue</p>
-                    <p className="text-lg font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400 mt-1">
-                      {formatMoney(overview.stats.monthlyRevenue ?? 0, 'INR')}
+            {isWidgetVisible('business') && (
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+                {(role === 'owner' || role === 'finance') && (
+                  <>
+                    <button type="button" onClick={() => onNavigate('invoices')} className="crm-card p-4 text-left hover:border-[var(--accent)] cursor-pointer">
+                      <p className="text-[11px] font-mono uppercase text-[var(--ink-muted)]">Monthly Revenue</p>
+                      <p className="text-lg font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400 mt-1">
+                        {formatMoney(overview.stats.monthlyRevenue ?? 0, 'INR')}
+                      </p>
+                      <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
+                        Expenses: {formatMoney(overview.stats.monthlyExpenses ?? 0, 'INR')}
+                      </p>
+                    </button>
+                    <button type="button" onClick={() => onNavigate('invoices')} className="crm-card p-4 text-left hover:border-[var(--accent)] cursor-pointer">
+                      <p className="text-[11px] font-mono uppercase text-[var(--ink-muted)]">Active Retainer MRR</p>
+                      <p className="text-lg font-extrabold tabular-nums text-[var(--accent)] mt-1">
+                        {formatMoney(overview.stats.retainerMrr ?? 0, 'INR')}
+                      </p>
+                      <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
+                        Overdue invoices: {overview.stats.overdueInvoices ?? 0}
+                      </p>
+                    </button>
+                  </>
+                )}
+                <button type="button" onClick={() => onNavigate('client-requests')} className="crm-card p-4 text-left hover:border-[var(--accent)] cursor-pointer">
+                  <p className="text-[11px] font-mono uppercase text-[var(--ink-muted)]">Open Client Requests</p>
+                  <p className="text-lg font-extrabold tabular-nums text-[var(--ink-primary)] mt-1">
+                    {overview.stats.openClientRequests ?? 0}
+                  </p>
+                  <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">Completed projects: {overview.stats.completedProjects ?? 0}</p>
+                </button>
+                <button type="button" onClick={() => onNavigate('campaigns')} className="crm-card p-4 text-left hover:border-[var(--accent)] cursor-pointer">
+                  <p className="text-[11px] font-mono uppercase text-[var(--ink-muted)]">Active Campaigns</p>
+                  <p className="text-lg font-extrabold tabular-nums text-[var(--ink-primary)] mt-1">
+                    {overview.stats.activeCampaigns ?? 0}
+                  </p>
+                  <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">Team members: {overview.stats.teamMembersCount ?? 0}</p>
+                </button>
+              </div>
+            )}
+
+            {/* Live System Health & Automation Performance Widget */}
+            {isWidgetVisible('health') && (sysHealth || autoMetrics) && (
+              <div className="crm-card p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Server className="w-4 h-4 text-[var(--accent)]" />
+                    <h3 className="text-base font-bold text-[var(--ink-primary)]">System Health & Automation Performance</h3>
+                  </div>
+                  <span className={`inline-flex items-center gap-1.5 font-mono text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
+                    sysHealth?.ok && (sysHealth.database?.connected ?? true)
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                      : 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400'
+                  }`}>
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    {sysHealth?.ok ? 'PostgreSQL Healthy' : 'Check DB'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3">
+                    <p className="text-[10px] font-mono uppercase text-[var(--ink-muted)]">DB Latency</p>
+                    <p className="text-lg font-extrabold tabular-nums text-[var(--ink-primary)] mt-0.5">
+                      {sysHealth?.database?.latencyMs ?? 0} ms
                     </p>
-                    <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-                      Expenses: {formatMoney(overview.stats.monthlyExpenses ?? 0, 'INR')}
+                    <p className="text-[10px] text-[var(--ink-muted)]">
+                      Pool: {sysHealth?.database?.pool?.totalCount ?? 0} total · {sysHealth?.database?.pool?.idleCount ?? 0} idle
                     </p>
-                  </button>
-                  <button type="button" onClick={() => onNavigate('invoices')} className="crm-card p-4 text-left hover:border-[var(--accent)] cursor-pointer">
-                    <p className="text-[11px] font-mono uppercase text-[var(--ink-muted)]">Active Retainer MRR</p>
-                    <p className="text-lg font-extrabold tabular-nums text-[var(--accent)] mt-1">
-                      {formatMoney(overview.stats.retainerMrr ?? 0, 'INR')}
+                  </div>
+                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3">
+                    <p className="text-[10px] font-mono uppercase text-[var(--ink-muted)]">Server Uptime</p>
+                    <p className="text-lg font-extrabold tabular-nums text-[var(--ink-primary)] mt-0.5">
+                      {Math.floor((sysHealth?.uptimeSeconds ?? 0) / 60)}m {(sysHealth?.uptimeSeconds ?? 0) % 60}s
                     </p>
-                    <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-                      Overdue invoices: {overview.stats.overdueInvoices ?? 0}
+                    <p className="text-[10px] text-[var(--ink-muted)]">
+                      Worker: {autoMetrics?.worker?.running ? 'Active' : 'Idle'}
                     </p>
-                  </button>
-                </>
-              )}
-              <button type="button" onClick={() => onNavigate('client-requests')} className="crm-card p-4 text-left hover:border-[var(--accent)] cursor-pointer">
-                <p className="text-[11px] font-mono uppercase text-[var(--ink-muted)]">Open Client Requests</p>
-                <p className="text-lg font-extrabold tabular-nums text-[var(--ink-primary)] mt-1">
-                  {overview.stats.openClientRequests ?? 0}
-                </p>
-                <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">Completed projects: {overview.stats.completedProjects ?? 0}</p>
-              </button>
-              <button type="button" onClick={() => onNavigate('campaigns')} className="crm-card p-4 text-left hover:border-[var(--accent)] cursor-pointer">
-                <p className="text-[11px] font-mono uppercase text-[var(--ink-muted)]">Active Campaigns</p>
-                <p className="text-lg font-extrabold tabular-nums text-[var(--ink-primary)] mt-1">
-                  {overview.stats.activeCampaigns ?? 0}
-                </p>
-                <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">Team members: {overview.stats.teamMembersCount ?? 0}</p>
-              </button>
-            </div>
+                  </div>
+                  {autoMetrics && (
+                    <>
+                      <button type="button" onClick={() => onNavigate('automation-center')} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3 text-left hover:border-[var(--accent)] cursor-pointer">
+                        <p className="text-[10px] font-mono uppercase text-[var(--ink-muted)]">Workflows</p>
+                        <p className="text-lg font-extrabold tabular-nums text-[var(--ink-primary)] mt-0.5">
+                          {autoMetrics.workflowsActive}/{autoMetrics.workflowsTotal}
+                        </p>
+                        <p className="text-[10px] text-[var(--ink-muted)]">
+                          Queue: {autoMetrics.queuePending} pending · {autoMetrics.deadLetterCount} DLQ
+                        </p>
+                      </button>
+                      <button type="button" onClick={() => onNavigate('execution-monitor')} className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3 text-left hover:border-[var(--accent)] cursor-pointer">
+                        <p className="text-[10px] font-mono uppercase text-[var(--ink-muted)]">Executions</p>
+                        <p className="text-lg font-extrabold tabular-nums text-[var(--ink-primary)] mt-0.5">
+                          {autoMetrics.executionsSucceeded}/{autoMetrics.executionsTotal}
+                        </p>
+                        <p className="text-[10px] text-[var(--ink-muted)]">
+                          {autoMetrics.executionsFailed} failed · avg {autoMetrics.avgDurationMs} ms
+                        </p>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Needs You + Team Workload Preview */}
-            {(overview.pendingProposals?.length || overview.teamWorkload?.length) ? (
+            {isWidgetVisible('queue') && (overview.pendingProposals?.length || overview.teamWorkload?.length) ? (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 {overview.pendingProposals && overview.pendingProposals.length > 0 && (
                   <div className="crm-card p-5 space-y-3">
@@ -642,7 +769,7 @@ export const OverviewModule: React.FC<{
             ) : null}
 
             {/* Explore Overview Sections */}
-            {visibleSections.length > 1 && (
+            {isWidgetVisible('pages') && visibleSections.length > 1 && (
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-base font-bold text-[var(--ink-primary)]">Overview Pages</h3>
@@ -686,22 +813,24 @@ export const OverviewModule: React.FC<{
             )}
 
             {/* Quick Actions */}
-            <div className="crm-card p-5">
-              <h3 className="text-base font-bold text-[var(--ink-primary)] mb-3.5">Quick Actions</h3>
-              <div className="crm-stagger grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-                {visibleQuickActions.map((qa) => (
-                  <button
-                    key={qa.label}
-                    type="button"
-                    onClick={() => onNavigate(qa.target)}
-                    className="crm-pressable flex items-center gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3.5 py-2.5 text-sm font-semibold text-[var(--ink-primary)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
-                  >
-                    <span className="text-[var(--accent)] shrink-0">{qa.icon}</span>
-                    <span className="truncate">{qa.label}</span>
-                  </button>
-                ))}
+            {isWidgetVisible('quick') && (
+              <div className="crm-card p-5">
+                <h3 className="text-base font-bold text-[var(--ink-primary)] mb-3.5">Quick Actions</h3>
+                <div className="crm-stagger grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                  {visibleQuickActions.map((qa) => (
+                    <button
+                      key={qa.label}
+                      type="button"
+                      onClick={() => onNavigate(qa.target)}
+                      className="crm-pressable flex items-center gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] px-3.5 py-2.5 text-sm font-semibold text-[var(--ink-primary)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
+                    >
+                      <span className="text-[var(--accent)] shrink-0">{qa.icon}</span>
+                      <span className="truncate">{qa.label}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         );
 
@@ -990,6 +1119,15 @@ export const OverviewModule: React.FC<{
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 no-print">
+          {effectiveSection === 'summary' && (
+            <button
+              type="button"
+              onClick={() => setCustomizeOpen((v) => !v)}
+              className="crm-btn-secondary"
+            >
+              <SlidersHorizontal className="w-4 h-4" /> Customize Widgets
+            </button>
+          )}
           {role !== 'team_member' && (
             <button type="button" onClick={() => onNavigate('analytics')} className="crm-btn-secondary">
               <BarChart3 className="w-4 h-4" /> Analytics Studio
@@ -1002,6 +1140,39 @@ export const OverviewModule: React.FC<{
           )}
         </div>
       </div>
+
+      {customizeOpen && effectiveSection === 'summary' && (
+        <div className="crm-card p-4 flex flex-wrap items-center gap-2 no-print">
+          <span className="text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mr-1">
+            Show Widgets (saved to DB):
+          </span>
+          {[
+            { id: 'kpis', label: 'Headline KPIs' },
+            { id: 'business', label: 'Finance & Ops Strip' },
+            { id: 'health', label: 'System Health & Worker' },
+            { id: 'queue', label: 'AI Queue & Workload' },
+            { id: 'pages', label: 'Overview Pages' },
+            { id: 'quick', label: 'Quick Actions' },
+          ].map((w) => {
+            const visible = isWidgetVisible(w.id);
+            return (
+              <button
+                key={w.id}
+                type="button"
+                onClick={() => toggleWidget(w.id)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                  visible
+                    ? 'bg-[var(--accent)] text-white border-transparent'
+                    : 'bg-[var(--bg-page)] text-[var(--ink-secondary)] border-[var(--border-subtle)]'
+                }`}
+              >
+                {visible ? '✓ ' : '+ '}
+                {w.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Section-Wise Page Navigation Tabs */}
       <div

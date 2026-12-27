@@ -19,6 +19,7 @@ import {
   encryptSecretObject,
   getOAuthRedirectUri,
   renderOAuthCallbackHtml,
+  sha256Hex,
 } from './cryptoVault.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,16 +30,35 @@ import {
   validateGoogleTokenInfo,
 } from './googleWorkspaceHelper.ts';
 import { INTEGRATIONS_CATALOG, INTEGRATION_CATEGORY_LABELS } from './integrationsCatalog.ts';
+import { oauthPendingStates } from '../db/schema.ts';
+import { safeFetchOutbound, validateOutboundUrlSyntax } from './ssrfGuard.ts';
+import { lt } from 'drizzle-orm';
 
-function isFirebaseGoogleOAuthConfigured(): boolean {
+let firebaseOAuthCache: { value: boolean; clientId: string; checkedAt: number } | null = null;
+function getFirebaseGoogleOAuthConfig(): { configured: boolean; clientId: string } {
+  const now = Date.now();
+  if (firebaseOAuthCache && now - firebaseOAuthCache.checkedAt < 60_000) {
+    return { configured: firebaseOAuthCache.value, clientId: firebaseOAuthCache.clientId };
+  }
   try {
     const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    if (!fs.existsSync(cfgPath)) return false;
+    if (!fs.existsSync(cfgPath)) {
+      firebaseOAuthCache = { value: false, clientId: '', checkedAt: now };
+      return { configured: false, clientId: '' };
+    }
     const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { oAuthClientId?: string; apiKey?: string };
-    return Boolean(raw.oAuthClientId?.trim() && raw.apiKey?.trim());
+    const clientId = raw.oAuthClientId?.trim() || '';
+    const value = Boolean(clientId && raw.apiKey?.trim());
+    firebaseOAuthCache = { value, clientId, checkedAt: now };
+    return { configured: value, clientId };
   } catch {
-    return false;
+    firebaseOAuthCache = { value: false, clientId: '', checkedAt: now };
+    return { configured: false, clientId: '' };
   }
+}
+
+function isFirebaseGoogleOAuthConfigured(): boolean {
+  return getFirebaseGoogleOAuthConfig().configured;
 }
 
 async function runGoogleWorkspaceLiveProbe(
@@ -541,7 +561,27 @@ export function createOAuthCallbackHandler() {
       return;
     }
 
-    const check = consumeOAuthPendingState(state, nonce);
+    let check = consumeOAuthPendingState(state, nonce);
+    if (!check.ok && state && nonce) {
+      try {
+        const stateHash = sha256Hex(state);
+        const nonceHash = sha256Hex(nonce);
+        const [row] = await db
+          .delete(oauthPendingStates)
+          .where(eq(oauthPendingStates.stateHash, stateHash))
+          .returning();
+        if (row && row.expiresAt.getTime() > Date.now() && row.nonceHash === nonceHash) {
+          check = {
+            ok: true,
+            provider: row.provider,
+            accountName: row.accountName || `${row.provider} Account`,
+            initiatedBy: row.initiatedBy || 'owner',
+          } as unknown as typeof check;
+        }
+      } catch {
+        // Keep fail-closed check result
+      }
+    }
     if (!code || !check.ok) {
       res.status(400).type('html').send(renderOAuthCallbackHtml(false, check.ok ? 'Missing code.' : check.error));
       return;
@@ -620,6 +660,23 @@ export function createOAuthCallbackHandler() {
         keyVersion: encrypted.keyVersion,
         maskedPreview: encrypted.maskedPreview,
       });
+
+      const entry = INTEGRATIONS_CATALOG.find((c) => c.id === cfg.integrationId);
+      if (entry && entry.capabilities.length > 0) {
+        await db
+          .insert(integrationPermissions)
+          .values(
+            entry.capabilities.map((cap) => ({
+              connectedAccountId: acct.id,
+              capability: cap,
+              isAllowed: true,
+              requiresApproval: /send|create|update|delete|upload|manage/i.test(cap),
+              allowedRoles: ['owner'],
+              updatedBy: 'oauth-callback',
+            }))
+          )
+          .onConflictDoNothing();
+      }
 
       await syncIntegrationStatusFromAccounts(cfg.integrationId);
       await db.insert(integrationActivityLogs).values({
@@ -1204,13 +1261,13 @@ export function createIntegrationsRouter(requireOwner: RequestHandler): Router {
         patch.syncSettings = req.body.syncSettings;
       }
 
-      if (req.body?.credentials && typeof req.body.credentials === 'object') {
+      if (req.body?.credentials && typeof req.body.credentials === 'object' && Object.keys(req.body.credentials).length > 0) {
         const enc = encryptSecretObject(req.body.credentials as Record<string, unknown>);
         await db
           .insert(integrationCredentials)
           .values({
             connectedAccountId: acct.id,
-            credentialType: 'api_key',
+            credentialType: typeof req.body.credentialType === 'string' ? req.body.credentialType : 'api_key',
             ciphertext: enc.ciphertext,
             iv: enc.iv,
             authTag: enc.authTag,
@@ -1224,6 +1281,7 @@ export function createIntegrationsRouter(requireOwner: RequestHandler): Router {
               ciphertext: enc.ciphertext,
               iv: enc.iv,
               authTag: enc.authTag,
+              keyVersion: enc.keyVersion,
               maskedPreview: enc.maskedPreview,
               rotatedAt: new Date(),
               updatedAt: new Date(),
@@ -1234,7 +1292,7 @@ export function createIntegrationsRouter(requireOwner: RequestHandler): Router {
       const [updated] = await db.update(connectedAccounts).set(patch).where(eq(connectedAccounts.id, acct.id)).returning();
       res.json({ account: updated });
     } catch (err) {
-      console.error('[Integrations] patch error:', err);
+      console.error('[Integrations] patch error:', err instanceof Error ? err.message : err);
       res.status(500).json({ error: 'Failed to update account settings.' });
     }
   });
@@ -1257,12 +1315,12 @@ export function createIntegrationsRouter(requireOwner: RequestHandler): Router {
       });
       res.json({ ok: true });
     } catch (err) {
-      console.error('[Integrations] disconnect error:', err);
+      console.error('[Integrations] disconnect error:', err instanceof Error ? err.message : err);
       res.status(500).json({ error: 'Failed to disconnect account.' });
     }
   });
 
-  // Permissions for a connected account
+  // Permissions for a connected account (strict boolean validation, fail closed)
   router.get('/accounts/:id/permissions', requireOwner, async (req, res) => {
     if (!isValidUuid(req.params.id)) return void res.status(400).json({ error: 'Invalid account ID.' });
     const rows = await db
@@ -1276,11 +1334,19 @@ export function createIntegrationsRouter(requireOwner: RequestHandler): Router {
     if (!isValidUuid(req.params.id) || !isValidUuid(req.params.permId)) {
       return void res.status(400).json({ error: 'Invalid ID.' });
     }
+    const permSchema = z.object({
+      isAllowed: z.boolean(),
+      requiresApproval: z.boolean(),
+    });
+    const parsed = permSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return void res.status(400).json({ error: 'Both isAllowed and requiresApproval must be explicit booleans.' });
+    }
     const [updated] = await db
       .update(integrationPermissions)
       .set({
-        isAllowed: typeof req.body?.isAllowed === 'boolean' ? req.body.isAllowed : true,
-        requiresApproval: typeof req.body?.requiresApproval === 'boolean' ? req.body.requiresApproval : false,
+        isAllowed: parsed.data.isAllowed,
+        requiresApproval: parsed.data.requiresApproval,
         updatedBy: req.adminUser?.username || 'owner',
         updatedAt: new Date(),
       })
@@ -1331,7 +1397,12 @@ export function createIntegrationsRouter(requireOwner: RequestHandler): Router {
     try {
       const timeout = AbortSignal.timeout(8000);
       const [tokenInfoRes, userInfoRes] = await Promise.all([
-        fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`, { signal: timeout }),
+        fetch('https://oauth2.googleapis.com/tokeninfo', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ access_token: accessToken }),
+          signal: timeout,
+        }),
         fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
           headers: { Authorization: `Bearer ${accessToken}` },
           signal: timeout,
@@ -1339,7 +1410,9 @@ export function createIntegrationsRouter(requireOwner: RequestHandler): Router {
       ]);
 
       const tokenInfo = (await tokenInfoRes.json().catch(() => ({}))) as Record<string, unknown>;
-      const valid = validateGoogleTokenInfo(tokenInfo);
+      const expectedClientId =
+        process.env.GOOGLE_OAUTH_CLIENT_ID?.trim() || getFirebaseGoogleOAuthConfig().clientId || undefined;
+      const valid = validateGoogleTokenInfo(tokenInfo, expectedClientId);
       if (!tokenInfoRes.ok || !valid.ok) {
         return void res.status(401).json({
           error: valid.ok ? 'Google token verification failed.' : valid.error,
@@ -1368,6 +1441,7 @@ export function createIntegrationsRouter(requireOwner: RequestHandler): Router {
       }
 
       const expiresAt = new Date(Date.now() + valid.expiresIn * 1000);
+      const encryptedGoogleCred = encryptSecretObject({ accessToken });
       const connectedResults: Array<{ integrationId: string; accountId: string; accountEmail: string }> = [];
 
       for (const integrationId of authorized) {
@@ -1437,6 +1511,33 @@ export function createIntegrationsRouter(requireOwner: RequestHandler): Router {
           }
         }
 
+        // Persist encrypted access token server-side so automation/MCP connectors can act securely
+        await db
+          .insert(integrationCredentials)
+          .values({
+            connectedAccountId: acctId,
+            credentialType: 'oauth2',
+            ciphertext: encryptedGoogleCred.ciphertext,
+            iv: encryptedGoogleCred.iv,
+            authTag: encryptedGoogleCred.authTag,
+            keyVersion: encryptedGoogleCred.keyVersion,
+            maskedPreview: encryptedGoogleCred.maskedPreview,
+            rotatedAt: new Date(),
+          })
+          .onConflictDoUpdate({
+            target: integrationCredentials.connectedAccountId,
+            set: {
+              credentialType: 'oauth2',
+              ciphertext: encryptedGoogleCred.ciphertext,
+              iv: encryptedGoogleCred.iv,
+              authTag: encryptedGoogleCred.authTag,
+              keyVersion: encryptedGoogleCred.keyVersion,
+              maskedPreview: encryptedGoogleCred.maskedPreview,
+              rotatedAt: new Date(),
+              updatedAt: new Date(),
+            },
+          });
+
         await syncIntegrationStatusFromAccounts(integrationId);
         await db.insert(integrationActivityLogs).values({
           integrationId,
@@ -1459,13 +1560,13 @@ export function createIntegrationsRouter(requireOwner: RequestHandler): Router {
         grantedScopes: valid.grantedScopes,
       });
     } catch (err) {
-      console.error('[Integrations] google-workspace/connect error:', err);
+      console.error('[Integrations] google-workspace/connect error:', err instanceof Error ? err.message : err);
       res.status(500).json({ error: 'Failed to verify Google Workspace connection.' });
     }
   });
 
-  // Start 3P OAuth 2.0 popup flow
-  router.get('/oauth/:provider/start', requireOwner, (req, res) => {
+  // Start 3P OAuth 2.0 popup flow (persists state in DB + memory fallback)
+  router.get('/oauth/:provider/start', requireOwner, async (req: AuthReq, res) => {
     const provider = req.params.provider.toLowerCase();
     const cfg = OAUTH_PROVIDER_CONFIG[provider];
     if (!cfg) {
@@ -1478,13 +1579,28 @@ export function createIntegrationsRouter(requireOwner: RequestHandler): Router {
       });
     }
 
-    const accountName = typeof req.query.accountName === 'string' ? req.query.accountName : `${provider} Account`;
-    const { state, nonce } = createOAuthPendingState(provider, accountName);
+    const accountName = typeof req.query.accountName === 'string' ? req.query.accountName.slice(0, 120) : `${provider} Account`;
+    const initiatedBy = req.adminUser?.username || 'owner';
+    const { state, nonce } = createOAuthPendingState(provider, accountName, initiatedBy);
+
+    try {
+      await db.delete(oauthPendingStates).where(lt(oauthPendingStates.expiresAt, new Date()));
+      await db.insert(oauthPendingStates).values({
+        stateHash: sha256Hex(state),
+        nonceHash: sha256Hex(nonce),
+        provider,
+        accountName,
+        initiatedBy,
+        expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      });
+    } catch {
+      // In-memory state map still protects single-instance flows
+    }
 
     res.cookie(OAUTH_STATE_COOKIE_NAME, nonce, {
       httpOnly: true,
-      secure: true,
-      sameSite: 'none',
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
       path: '/auth/callback',
       maxAge: 10 * 60 * 1000,
     });
@@ -1500,6 +1616,45 @@ export function createIntegrationsRouter(requireOwner: RequestHandler): Router {
     if (provider === 'dropbox') params.set('token_access_type', 'offline');
 
     res.json({ url: `${cfg.authorizeUrl}?${params.toString()}` });
+  });
+
+  // Bulk health check across connected accounts
+  router.post('/health-check', requireOwner, async (_req, res) => {
+    try {
+      const accts = await db.select().from(connectedAccounts).limit(50);
+      const results: Array<{ id: string; integrationId: string; accountName: string; ok: boolean; status: string; detail: string }> = [];
+      for (const acct of accts) {
+        if (acct.tokenExpiresAt && acct.tokenExpiresAt.getTime() < Date.now()) {
+          results.push({ id: acct.id, integrationId: acct.integrationId, accountName: acct.accountName, ok: false, status: 'permission_required', detail: 'Token expired. Reconnect account.' });
+          await db.update(connectedAccounts).set({ status: 'permission_required', lastError: 'Token expired.', updatedAt: new Date() }).where(eq(connectedAccounts.id, acct.id));
+          continue;
+        }
+        const [cred] = await db
+          .select()
+          .from(integrationCredentials)
+          .where(eq(integrationCredentials.connectedAccountId, acct.id))
+          .limit(1);
+        if (!cred) {
+          results.push({ id: acct.id, integrationId: acct.integrationId, accountName: acct.accountName, ok: false, status: 'not_connected', detail: 'No stored credential.' });
+          continue;
+        }
+        if (isGoogleWorkspaceIntegration(acct.integrationId)) {
+          const secret = decryptSecretObject({ ciphertext: cred.ciphertext, iv: cred.iv, authTag: cred.authTag });
+          const gProbe = await runGoogleWorkspaceLiveProbe(acct.integrationId, String(secret.accessToken || ''));
+          results.push({ id: acct.id, integrationId: acct.integrationId, accountName: acct.accountName, ok: gProbe.ok, status: gProbe.status, detail: gProbe.detail });
+          await db.update(connectedAccounts).set({ status: gProbe.status, lastError: gProbe.ok ? '' : gProbe.detail, lastActivityAt: new Date(), updatedAt: new Date() }).where(eq(connectedAccounts.id, acct.id));
+        } else {
+          const secret = decryptSecretObject({ ciphertext: cred.ciphertext, iv: cred.iv, authTag: cred.authTag });
+          const probe = await runRealConnectionProbe(acct.integrationId, secret);
+          results.push({ id: acct.id, integrationId: acct.integrationId, accountName: acct.accountName, ok: probe.ok, status: probe.status, detail: probe.detail });
+          await db.update(connectedAccounts).set({ status: probe.status, lastError: probe.ok ? '' : probe.detail, lastActivityAt: new Date(), updatedAt: new Date() }).where(eq(connectedAccounts.id, acct.id));
+        }
+        await syncIntegrationStatusFromAccounts(acct.integrationId);
+      }
+      res.json({ checkedAt: new Date().toISOString(), count: results.length, healthy: results.filter((r) => r.ok).length, results });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Health check failed.' });
+    }
   });
 
   // Export safe config snapshot (zero secrets)

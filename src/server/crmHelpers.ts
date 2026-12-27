@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import net from 'node:net';
+import { validateOutboundUrlSyntax } from './ssrfGuard.ts';
 
 export const LEAD_STAGES = [
   'new',
@@ -149,12 +149,10 @@ export function hashApiKey(rawKey: string): string {
 }
 
 export function timingSafeHexEqual(a: string, b: string): boolean {
-  if (!a || !b || a.length !== b.length) return false;
-  try {
-    return crypto.timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
-  } catch {
-    return false;
-  }
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const aDigest = crypto.createHash('sha256').update(a, 'utf8').digest();
+  const bDigest = crypto.createHash('sha256').update(b, 'utf8').digest();
+  return crypto.timingSafeEqual(aDigest, bDigest);
 }
 
 export function signWebhookPayload(secret: string, timestampSec: string, rawBody: string): string {
@@ -173,66 +171,18 @@ export function verifyWebhookSignature(
   nowSec = Math.floor(Date.now() / 1000)
 ): boolean {
   if (!secret || !timestampSec || !providedHex) return false;
-  const ts = Number.parseInt(timestampSec, 10);
+  if (!/^\d{9,13}$/.test(timestampSec.trim())) return false;
+  const ts = Number(timestampSec.trim());
   if (!Number.isFinite(ts) || Math.abs(nowSec - ts) > maxAgeSec) return false;
   const cleaned = providedHex.replace(/^sha256=/i, '').trim().toLowerCase();
-  const expected = signWebhookPayload(secret, timestampSec, rawBody).toLowerCase();
+  const expected = signWebhookPayload(secret, timestampSec.trim(), rawBody).toLowerCase();
   return timingSafeHexEqual(expected, cleaned);
 }
 
-function isPrivateOrReservedIpv4(ip: string): boolean {
-  const parts = ip.split('.').map((p) => Number.parseInt(p, 10));
-  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return true;
-  const [a, b] = parts;
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a >= 224) return true;
-  return false;
-}
-
-function isPrivateOrReservedIpv6(ip: string): boolean {
-  const lower = ip.toLowerCase();
-  if (lower === '::1' || lower === '::' || lower === '0:0:0:0:0:0:0:1') return true;
-  if (lower.startsWith('fc') || lower.startsWith('fd')) return true; // unique local
-  if (lower.startsWith('fe80:')) return true; // link-local
-  if (lower.startsWith('::ffff:')) {
-    return isPrivateOrReservedIpv4(lower.slice(7));
-  }
-  return false;
-}
-
 export function isSafeOutboundWebhookUrl(rawUrl: string): { ok: true; url: string } | { ok: false; error: string } {
-  const trimmed = (rawUrl || '').trim();
-  if (!trimmed) {
-    return { ok: false, error: 'Webhook URL is empty.' };
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return { ok: false, error: 'Webhook URL is not a valid URL.' };
-  }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    return { ok: false, error: 'Webhook URL must use http:// or https://.' };
-  }
-  if (parsed.username || parsed.password) {
-    return { ok: false, error: 'Webhook URL must not embed credentials.' };
-  }
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
-    return { ok: false, error: 'Blocked private or local webhook host.' };
-  }
-  const ipVersion = net.isIP(host);
-  if (ipVersion === 4 && isPrivateOrReservedIpv4(host)) {
-    return { ok: false, error: 'Blocked private IPv4 webhook target.' };
-  }
-  if (ipVersion === 6 && isPrivateOrReservedIpv6(host)) {
-    return { ok: false, error: 'Blocked private IPv6 webhook target.' };
-  }
-  return { ok: true, url: parsed.toString() };
+  const res = validateOutboundUrlSyntax(rawUrl, { allowHttp: process.env.NODE_ENV !== 'production' });
+  if (!res.ok) return res;
+  return { ok: true, url: res.url };
 }
 
 export function maskSecretValue(value: string | undefined | null): string {
@@ -328,17 +278,58 @@ function parseCsvLine(line: string): string[] {
   return cells;
 }
 
-export function parseLeadsCsv(csvText: string): { rows: LeadCsvRow[]; errors: string[] } {
+export function parseCsvRecords(csvText: string): string[][] {
+  const normalized = (csvText || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const records: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < normalized.length; i += 1) {
+    const ch = normalized[i];
+    if (inQuotes) {
+      if (ch === '"' && normalized[i + 1] === '"') {
+        cell += '"';
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\n') {
+      row.push(cell);
+      if (row.some((c) => c.trim().length > 0)) {
+        records.push(row);
+      }
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  row.push(cell);
+  if (row.some((c) => c.trim().length > 0)) {
+    records.push(row);
+  }
+  return records;
+}
+
+function unescapeFormulaPrefix(val: string): string {
+  return val.replace(/^'(?=[=+\-@\t\r])/, '');
+}
+
+export function parseLeadsCsv(csvText: string, maxRows = 5000): { rows: LeadCsvRow[]; errors: string[]; truncated?: boolean } {
   const errors: string[] = [];
-  const rawLines = csvText
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .split('\n')
-    .filter((l) => l.trim().length > 0);
-  if (rawLines.length < 2) {
+  const records = parseCsvRecords(csvText);
+  if (records.length < 2) {
     return { rows: [], errors: ['CSV must include a header row and at least one data row.'] };
   }
-  const headers = parseCsvLine(rawLines[0]).map((h) => h.trim().toLowerCase().replace(/[^a-z0-9]/g, ''));
+  const headers = records[0].map((h) => h.trim().toLowerCase().replace(/[^a-z0-9]/g, ''));
   const findCol = (...names: string[]) => headers.findIndex((h) => names.includes(h));
 
   const idxName = findCol('fullname', 'name', 'contactname');
@@ -361,11 +352,17 @@ export function parseLeadsCsv(csvText: string): { rows: LeadCsvRow[]; errors: st
   }
 
   const rows: LeadCsvRow[] = [];
-  for (let i = 1; i < rawLines.length && rows.length < 500; i++) {
-    const cols = parseCsvLine(rawLines[i]);
-    const get = (idx: number) => (idx >= 0 ? (cols[idx] || '').trim() : '');
-    const fullName = get(idxName).replace(/^'/, '');
-    const email = get(idxEmail).replace(/^'/, '');
+  let truncated = false;
+  for (let i = 1; i < records.length; i += 1) {
+    if (rows.length >= maxRows) {
+      truncated = true;
+      errors.push(`Import capped at ${maxRows} rows; remaining rows were skipped.`);
+      break;
+    }
+    const cols = records[i];
+    const get = (idx: number) => (idx >= 0 ? unescapeFormulaPrefix((cols[idx] || '').trim()) : '');
+    const fullName = get(idxName);
+    const email = get(idxEmail);
     if (!fullName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       errors.push(`Row ${i + 1}: missing valid name or email.`);
       continue;
@@ -395,7 +392,7 @@ export function parseLeadsCsv(csvText: string): { rows: LeadCsvRow[]; errors: st
       notes: get(idxNotes).slice(0, 2000),
     });
   }
-  return { rows, errors };
+  return { rows, errors, ...(truncated ? { truncated: true } : {}) };
 }
 
 export function buildIntegrationStatusSnapshot(env: Record<string, string | undefined> = process.env) {
@@ -403,12 +400,18 @@ export function buildIntegrationStatusSnapshot(env: Record<string, string | unde
   return [
     {
       key: 'postgres',
-      label: 'PostgreSQL Database (Cloud SQL)',
+      label: 'PostgreSQL Database',
       category: 'database',
-      isConfigured: hasEnv('SQL_HOST') && hasEnv('SQL_DB_NAME') && hasEnv('SQL_USER'),
-      status: hasEnv('SQL_HOST') && hasEnv('SQL_DB_NAME') ? 'connected' : 'pending_config',
+      isConfigured:
+        hasEnv('DATABASE_URL') ||
+        (hasEnv('SQL_HOST') && hasEnv('SQL_DB_NAME') && hasEnv('SQL_USER') && hasEnv('SQL_PASSWORD')),
+      status:
+        hasEnv('DATABASE_URL') ||
+        (hasEnv('SQL_HOST') && hasEnv('SQL_DB_NAME') && hasEnv('SQL_USER') && hasEnv('SQL_PASSWORD'))
+          ? 'configured'
+          : 'pending_config',
       envVarsRequired: ['SQL_HOST', 'SQL_DB_NAME', 'SQL_USER', 'SQL_PASSWORD'],
-      note: 'Managed Cloud SQL PostgreSQL instance (also compatible with Supabase PostgreSQL migrations).',
+      note: 'PostgreSQL 16 instance (Cloud SQL / Supabase / Docker compatible).',
     },
     {
       key: 'gemini_ai',

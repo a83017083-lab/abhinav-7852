@@ -23,13 +23,29 @@ function sanitizeHttpOrigin(raw: string): string {
   return '';
 }
 
+function isAllowedApiOverride(url: string): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    const configured = sanitizeHttpOrigin(import.meta.env.VITE_API_BASE_URL || '');
+    if (configured && parsed.origin === new URL(configured).origin) return true;
+    if (typeof window !== 'undefined' && parsed.origin === window.location.origin) return true;
+    const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (isLocal && !import.meta.env.PROD) return true;
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 export function readConnectionSettings(): ConnectionUrlSettings {
   try {
     const raw = window.localStorage.getItem(CONNECTION_SETTINGS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<ConnectionUrlSettings>;
+      const rawApi = sanitizeHttpOrigin(parsed.apiBaseUrl || '');
       return {
-        apiBaseUrl: sanitizeHttpOrigin(parsed.apiBaseUrl || ''),
+        apiBaseUrl: isAllowedApiOverride(rawApi) ? rawApi : '',
         publicSiteUrl: sanitizeHttpOrigin(parsed.publicSiteUrl || ''),
         adminOrigin: sanitizeHttpOrigin(parsed.adminOrigin || ''),
       };
@@ -45,8 +61,9 @@ export function readConnectionSettings(): ConnectionUrlSettings {
 }
 
 export function saveConnectionSettings(next: ConnectionUrlSettings): ConnectionUrlSettings {
+  const sanitizedApi = sanitizeHttpOrigin(next.apiBaseUrl);
   const clean: ConnectionUrlSettings = {
-    apiBaseUrl: sanitizeHttpOrigin(next.apiBaseUrl),
+    apiBaseUrl: isAllowedApiOverride(sanitizedApi) ? sanitizedApi : '',
     publicSiteUrl: sanitizeHttpOrigin(next.publicSiteUrl),
     adminOrigin: sanitizeHttpOrigin(next.adminOrigin),
   };
@@ -67,12 +84,12 @@ export function resetConnectionSettings(): void {
 }
 
 export function getApiBaseUrl(): string {
-  if (typeof window !== 'undefined') {
-    const saved = readConnectionSettings().apiBaseUrl;
-    if (saved) return saved;
-  }
   const configured = sanitizeHttpOrigin(import.meta.env.VITE_API_BASE_URL || '');
   if (configured) return configured;
+  if (typeof window !== 'undefined') {
+    const saved = readConnectionSettings().apiBaseUrl;
+    if (saved && isAllowedApiOverride(saved)) return saved;
+  }
   // In local standalone dev (port 3001), default to shared backend on port 3000
   if (
     typeof window !== 'undefined' &&
@@ -250,7 +267,6 @@ export async function adminApiFetch<T>(
   } = {}
 ): Promise<T> {
   const base = getApiBaseUrl();
-  const apiKey = (import.meta.env.VITE_ADMIN_API_KEY || '').trim();
   const headers: Record<string, string> = {
     'X-Requested-With': 'XMLHttpRequest',
     ...(options.headers || {}),
@@ -261,9 +277,6 @@ export async function adminApiFetch<T>(
   }
   if (options.token) {
     headers.Authorization = `Bearer ${options.token}`;
-  }
-  if (apiKey) {
-    headers['X-Admin-App-Key'] = apiKey;
   }
 
   const res = await fetch(`${base}${path}`, {

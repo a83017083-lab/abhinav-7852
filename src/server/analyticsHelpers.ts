@@ -148,8 +148,15 @@ export function resolveDateRange(
 
   const spanMs = Math.max(DAY_MS, end.getTime() - start.getTime() + 1);
   const days = Math.max(1, Math.round(spanMs / DAY_MS));
-  const prevEnd = new Date(start.getTime() - 1);
-  const prevStart = new Date(prevEnd.getTime() - spanMs + 1);
+  let prevStart: Date;
+  let prevEnd: Date;
+  if (preset === 'last_month') {
+    prevStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, 1, 0, 0, 0, 0));
+    prevEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 0, 23, 59, 59, 999));
+  } else {
+    prevEnd = new Date(start.getTime() - 1);
+    prevStart = new Date(prevEnd.getTime() - spanMs + 1);
+  }
   const bucketUnit: BucketUnit = days <= 35 ? 'day' : days <= 120 ? 'week' : 'month';
 
   return { preset, label, start, end, prevStart, prevEnd, bucketUnit, days };
@@ -359,6 +366,19 @@ export interface AdminPreferencesPayload {
   updatedAt?: string;
 }
 
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function stripUnsafeKeys(value: unknown, depth = 0): unknown {
+  if (depth > 8 || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map((item) => stripUnsafeKeys(item, depth + 1));
+  const clean: Record<string, unknown> = Object.create(null);
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (DANGEROUS_KEYS.has(k)) continue;
+    clean[k] = stripUnsafeKeys(v, depth + 1);
+  }
+  return Object.assign({}, clean);
+}
+
 export function sanitizePreferences(raw: unknown): AdminPreferencesPayload {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const obj = raw as Record<string, unknown>;
@@ -371,7 +391,7 @@ export function sanitizePreferences(raw: unknown): AdminPreferencesPayload {
   };
   const out: AdminPreferencesPayload = { updatedAt: new Date().toISOString() };
   if (obj.theme && typeof obj.theme === 'object' && !Array.isArray(obj.theme) && safeJsonSize(obj.theme)) {
-    out.theme = obj.theme as Record<string, unknown>;
+    out.theme = stripUnsafeKeys(obj.theme) as Record<string, unknown>;
   }
   if (
     obj.dashboardLayout &&
@@ -379,7 +399,7 @@ export function sanitizePreferences(raw: unknown): AdminPreferencesPayload {
     !Array.isArray(obj.dashboardLayout) &&
     safeJsonSize(obj.dashboardLayout)
   ) {
-    out.dashboardLayout = obj.dashboardLayout as Record<string, unknown>;
+    out.dashboardLayout = stripUnsafeKeys(obj.dashboardLayout) as Record<string, unknown>;
   }
   if (
     obj.savedFilters &&
@@ -387,7 +407,7 @@ export function sanitizePreferences(raw: unknown): AdminPreferencesPayload {
     !Array.isArray(obj.savedFilters) &&
     safeJsonSize(obj.savedFilters)
   ) {
-    out.savedFilters = obj.savedFilters as Record<string, unknown[]>;
+    out.savedFilters = stripUnsafeKeys(obj.savedFilters) as Record<string, unknown[]>;
   }
   if (
     obj.notificationPrefs &&
@@ -395,7 +415,7 @@ export function sanitizePreferences(raw: unknown): AdminPreferencesPayload {
     !Array.isArray(obj.notificationPrefs) &&
     safeJsonSize(obj.notificationPrefs)
   ) {
-    out.notificationPrefs = obj.notificationPrefs as Record<string, unknown>;
+    out.notificationPrefs = stripUnsafeKeys(obj.notificationPrefs) as Record<string, unknown>;
   }
   return out;
 }

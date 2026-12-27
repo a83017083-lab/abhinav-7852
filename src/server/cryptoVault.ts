@@ -12,56 +12,83 @@ export interface EncryptedBlob {
 }
 
 const SECRET_KEY_PATTERN =
-  /(secret|token|password|passwd|api[_-]?key|apikey|authorization|private[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|webhook[_-]?secret|bearer|ciphertext|auth[_-]?tag|cookie)/i;
+  /(secret|token|password|passwd|passphrase|api[_-]?key|apikey|authorization|private[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|webhook[_-]?secret|webhook[_-]?url|bearer|ciphertext|auth[_-]?tag|cookie|otp|totp|recovery|credential|hmac|signature|jwt|dsn|connection[_-]?string|encryption[_-]?key)/i;
 
 const globalVaultState = globalThis as typeof globalThis & {
   __vectoraEphemeralVaultKey?: Buffer;
+  __vectoraVaultWarned?: boolean;
   __vectoraOAuthPendingStates?: Map<
     string,
     {
       nonceHash: string;
       provider: string;
       accountName: string;
+      initiatedBy?: string;
       expiresAt: number;
     }
   >;
 };
 
-export function deriveVaultKey(envKeyRaw?: string): Buffer {
+export function deriveVaultKey(envKeyRaw?: string, keyVersion = 1): Buffer {
+  // Support versioned rotation via INTEGRATION_VAULT_KEY_V2, etc.
+  const versionedEnv =
+    keyVersion > 1 ? process.env[`INTEGRATION_VAULT_KEY_V${keyVersion}`]?.trim() : '';
+
   const raw =
     envKeyRaw?.trim() ||
+    versionedEnv ||
     process.env.INTEGRATION_VAULT_KEY?.trim() ||
     process.env.AUTOMATION_CREDENTIALS_KEY?.trim() ||
-    process.env.ADMIN_SESSION_SECRET?.trim() ||
     '';
 
   if (raw) {
-    return crypto.createHash('sha256').update(`vectora-vault-v1:${raw}`, 'utf8').digest();
+    return crypto
+      .hkdfSync('sha256', Buffer.from(raw, 'utf8'), Buffer.from('titan-os-vault-salt-v1'), Buffer.from(`key-v${keyVersion}`), 32)
+      .slice(0, 32) as unknown as Buffer;
   }
 
+  // Never reuse ADMIN_SESSION_SECRET for credential encryption in production!
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(
+      'CRITICAL: INTEGRATION_VAULT_KEY or AUTOMATION_CREDENTIALS_KEY must be set in production. Refusing to use ephemeral or shared session key.'
+    );
+  }
+
+  // Dev/test fallback so local dev works cleanly without exposing production secrets
   if (!globalVaultState.__vectoraEphemeralVaultKey) {
     globalVaultState.__vectoraEphemeralVaultKey = crypto.randomBytes(32);
-    if (process.env.NODE_ENV === 'production') {
+    if (!globalVaultState.__vectoraVaultWarned) {
+      globalVaultState.__vectoraVaultWarned = true;
       console.warn(
-        '[CryptoVault] WARNING: INTEGRATION_VAULT_KEY / ADMIN_SESSION_SECRET not set. Using ephemeral in-memory key; encrypted records will not survive restarts.'
+        '[CryptoVault] Dev mode: INTEGRATION_VAULT_KEY not set; using ephemeral in-memory key for this process.'
       );
     }
   }
   return globalVaultState.__vectoraEphemeralVaultKey;
 }
 
+function getKeyBuffer(envKeyRaw?: string, keyVersion = 1): Buffer {
+  return Buffer.from(deriveVaultKey(envKeyRaw, keyVersion));
+}
+
+export function getActiveVaultKeyVersion(): number {
+  const v = Number.parseInt(process.env.INTEGRATION_VAULT_KEY_VERSION || '1', 10);
+  return Number.isInteger(v) && v >= 1 ? v : 1;
+}
+
 export function maskSecretPreview(secret: string): string {
   const trimmed = (secret || '').trim();
   if (!trimmed) return '';
-  if (trimmed.length <= 8) return '••••••••';
-  return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`;
+  if (trimmed.length <= 10) return '••••••••••';
+  return `${trimmed.slice(0, 3)}••••${trimmed.slice(-3)}`;
 }
 
 export function encryptSecretObject(
   payload: Record<string, unknown>,
   overrideKey?: string
 ): EncryptedBlob {
-  const key = deriveVaultKey(overrideKey);
+  const keyVersion = overrideKey ? 1 : getActiveVaultKeyVersion();
+  const key = getKeyBuffer(overrideKey, keyVersion);
   const iv = crypto.randomBytes(IV_LENGTH);
   const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
   const plaintext = JSON.stringify(payload);
@@ -76,25 +103,28 @@ export function encryptSecretObject(
         payload.secretKey ||
         payload.signingSecret ||
         ''
-    ) || Object.values(payload).find((v) => typeof v === 'string' && v.trim().length > 0)?.toString() || '';
+    ) ||
+    Object.values(payload).find((v) => typeof v === 'string' && v.trim().length > 0)?.toString() ||
+    '';
 
   return {
     ciphertext: encrypted.toString('base64'),
     iv: iv.toString('base64'),
     authTag: authTag.toString('base64'),
-    keyVersion: 1,
+    keyVersion,
     maskedPreview: maskSecretPreview(previewCandidate),
   };
 }
 
 export function decryptSecretObject(
-  blob: { ciphertext: string; iv: string; authTag: string },
+  blob: { ciphertext: string; iv: string; authTag: string; keyVersion?: number },
   overrideKey?: string
 ): Record<string, unknown> {
   if (!blob.ciphertext || !blob.iv || !blob.authTag) {
     throw new Error('Encrypted credential blob is incomplete.');
   }
-  const key = deriveVaultKey(overrideKey);
+  const keyVersion = blob.keyVersion && blob.keyVersion >= 1 ? blob.keyVersion : 1;
+  const key = getKeyBuffer(overrideKey, keyVersion);
   const iv = Buffer.from(blob.iv, 'base64');
   const authTag = Buffer.from(blob.authTag, 'base64');
   const ciphertext = Buffer.from(blob.ciphertext, 'base64');
@@ -109,12 +139,16 @@ export function decryptSecretObject(
 }
 
 export function redactSecrets<T>(value: T, depth = 0): T {
-  if (depth > 8 || value === null || value === undefined) return value;
+  if (depth > 16) return '[MAX_DEPTH_REDACTED]' as unknown as T;
+  if (value === null || value === undefined) return value;
   if (typeof value === 'string') {
-    // Redact inline Bearer / common token patterns
     return value
       .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[REDACTED]')
-      .replace(/\b(sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|mcp_live_[A-Za-z0-9_-]{8,}|ak_live_[A-Za-z0-9_-]{8,})\b/g, '[REDACTED]') as unknown as T;
+      .replace(/(Basic\s+)[A-Za-z0-9+/=]{8,}/gi, '$1[REDACTED]')
+      .replace(
+        /\b(sk-[A-Za-z0-9_-]{12,}|sk_live_[A-Za-z0-9_-]{8,}|pk_live_[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|ntn_[A-Za-z0-9]{16,}|lin_api_[A-Za-z0-9]{16,}|figd_[A-Za-z0-9_-]{16,}|whsec_[A-Za-z0-9_-]{12,}|rzp_live_[A-Za-z0-9]{10,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16}|EAAG[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|mcp_live_[A-Za-z0-9_-]{8,}|ak_live_[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g,
+        '[REDACTED]'
+      ) as unknown as T;
   }
   if (Array.isArray(value)) {
     return value.map((item) => redactSecrets(item, depth + 1)) as unknown as T;
@@ -122,6 +156,7 @@ export function redactSecrets<T>(value: T, depth = 0): T {
   if (typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
       if (SECRET_KEY_PATTERN.test(k) && v !== '' && v !== null && v !== undefined) {
         out[k] = '[REDACTED]';
       } else {
@@ -139,7 +174,6 @@ export function stripSecretsFromWorkflow<T extends Record<string, unknown>>(work
     cleaned.nodes = cleaned.nodes.map((node) => {
       if (!node || typeof node !== 'object') return node;
       const n = { ...(node as Record<string, unknown>) };
-      // Never export account-specific IDs or secret headers
       if (n.connectedAccountId) {
         n.connectedAccountId = null;
       }
@@ -165,14 +199,13 @@ export function stripSecretsFromWorkflow<T extends Record<string, unknown>>(work
 // ==========================================
 // OAuth 2.0 State & Redirect Helpers (3P)
 // ==========================================
-
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const OAUTH_MAX_STATES = 500;
 export const OAUTH_STATE_COOKIE_NAME = 'oauth_state_nonce';
 
 const pendingStates = (globalVaultState.__vectoraOAuthPendingStates ??= new Map());
 
-function sha256Hex(value: string): string {
+export function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
@@ -185,10 +218,11 @@ export function getOAuthRedirectUri(callbackPath = '/auth/callback'): string {
   return `${getAppBaseUrl()}${callbackPath}`;
 }
 
-export function createOAuthPendingState(provider: string, accountName = ''): {
-  state: string;
-  nonce: string;
-} {
+export function createOAuthPendingState(
+  provider: string,
+  accountName = '',
+  initiatedBy = ''
+): { state: string; nonce: string } {
   const now = Date.now();
   for (const [key, entry] of pendingStates.entries()) {
     if (entry.expiresAt <= now) pendingStates.delete(key);
@@ -204,6 +238,7 @@ export function createOAuthPendingState(provider: string, accountName = ''): {
     nonceHash: sha256Hex(nonce),
     provider,
     accountName: accountName.slice(0, 120),
+    initiatedBy: initiatedBy.slice(0, 80),
     expiresAt: now + OAUTH_STATE_TTL_MS,
   });
   return { state, nonce };
@@ -212,7 +247,9 @@ export function createOAuthPendingState(provider: string, accountName = ''): {
 export function consumeOAuthPendingState(
   incomingState: string | undefined,
   cookieNonce: string | undefined
-): { ok: true; provider: string; accountName: string } | { ok: false; error: string } {
+):
+  | { ok: true; provider: string; accountName: string; initiatedBy?: string }
+  | { ok: false; error: string } {
   if (!incomingState || !cookieNonce) {
     return { ok: false, error: 'Missing OAuth state or verification cookie.' };
   }
@@ -231,7 +268,7 @@ export function consumeOAuthPendingState(
   if (!valid) {
     return { ok: false, error: 'OAuth state cookie mismatch.' };
   }
-  return { ok: true, provider: entry.provider, accountName: entry.accountName };
+  return { ok: true, provider: entry.provider, accountName: entry.accountName, initiatedBy: entry.initiatedBy };
 }
 
 export function renderOAuthCallbackHtml(success: boolean, detail?: string): string {

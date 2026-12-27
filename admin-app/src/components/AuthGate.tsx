@@ -749,9 +749,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   </button>
 
                   <p className="text-[11px] text-[var(--ink-muted)] leading-relaxed">
-                    Lost all recovery codes? Delete <code className="font-mono">.data/admin-auth.json</code>{' '}
-                    on the server (or set <code className="font-mono">ADMIN_USERNAME</code> and{' '}
-                    <code className="font-mono">ADMIN_PASSWORD</code> in server Secrets) and redeploy.
+                    Lost all recovery codes? Rotate credentials on the server using{' '}
+                    <code className="font-mono">ADMIN_USERNAME</code> and{' '}
+                    <code className="font-mono">ADMIN_PASSWORD</code> environment secrets (or remove legacy{' '}
+                    <code className="font-mono">.data/admin-auth.json</code> if file-backed) and redeploy.
                   </p>
                 </>
               )}

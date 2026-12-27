@@ -5,13 +5,14 @@ import {
   SlidingWindowLimiter,
   generateRecoveryCodes,
   hashPassword,
+  hashPasswordAsync,
   hashRecoveryCode,
   parseCookieHeader,
   signToken,
   timingSafeStringEqual,
   validatePasswordStrength,
   validateUsername,
-  verifyPassword,
+  verifyPasswordAsync,
   verifyRecoveryCode,
   verifyToken,
 } from './adminAuth.ts';
@@ -22,10 +23,11 @@ import {
 } from './cmsHelpers.ts';
 import { CmsStore, type StoredAdminAuth } from './cmsStore.ts';
 import { eq, and, sql } from 'drizzle-orm';
-import { db } from '../db/index.ts';
-import { adminUsers } from '../db/schema.ts';
-import { getAllowedModules, normalizeCrmRole, type CrmRole } from './rbac.ts';
+import { db, isSqlConfigured, pingDatabase, getPoolStats } from '../db/index.ts';
+import { adminSessions, adminUsers } from '../db/schema.ts';
+import { canAccessModule, getAllowedModules, normalizeCrmRole, type CrmRole } from './rbac.ts';
 import { bridgePublicInquiryToLead } from './crmService.ts';
+import { getClientIp } from './sharedUtils.ts';
 import type { AdminInquiryStatus, SiteContent } from '../data/siteContent.ts';
 
 export interface AdminSessionUser {
@@ -35,6 +37,7 @@ export interface AdminSessionUser {
   role: CrmRole;
   displayName: string;
   userId?: string;
+  usedBearer?: boolean;
 }
 
 interface AuthenticatedRequest extends Request {
@@ -45,14 +48,6 @@ const DUMMY_PASSWORD_HASH = hashPassword(crypto.randomBytes(24).toString('hex'))
 const SESSION_TTL_SECONDS = 8 * 60 * 60; // 8 hours
 const MAX_AUTH_ATTEMPTS = 5;
 const LOCKOUT_WINDOW_MS = 15 * 60 * 1000;
-
-function getClientIp(req: Request): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0].trim();
-  }
-  return req.socket.remoteAddress || 'unknown';
-}
 
 function getUserAgent(req: Request): string {
   const ua = req.headers['user-agent'];
@@ -73,11 +68,11 @@ function isSecureRequest(req: Request): boolean {
   if (req.secure) return true;
   const proto = req.headers['x-forwarded-proto'];
   if (typeof proto === 'string' && proto.split(',')[0].trim() === 'https') return true;
-  return process.env.NODE_ENV === 'production';
+  return false;
 }
 
 function setSessionCookie(req: Request, res: Response, token: string): void {
-  const secure = isSecureRequest(req);
+  const secure = isSecureRequest(req) || (process.env.NODE_ENV === 'production' && req.headers.origin?.startsWith('https://'));
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'HttpOnly',
@@ -92,7 +87,7 @@ function setSessionCookie(req: Request, res: Response, token: string): void {
 }
 
 function clearSessionCookie(req: Request, res: Response): void {
-  const secure = isSecureRequest(req);
+  const secure = isSecureRequest(req) || (process.env.NODE_ENV === 'production' && req.headers.origin?.startsWith('https://'));
   const parts = [
     `${SESSION_COOKIE_NAME}=`,
     'HttpOnly',
@@ -119,13 +114,15 @@ export function createAdminAndCmsBundle(): {
   const store = new CmsStore();
 
   const rawSessionSecret = process.env.ADMIN_SESSION_SECRET?.trim();
+  if (!rawSessionSecret && process.env.NODE_ENV === 'production') {
+    throw new Error('CRITICAL: ADMIN_SESSION_SECRET must be set in production.');
+  }
   const sessionSecret: Buffer = rawSessionSecret
-    ? crypto.createHash('sha256').update(rawSessionSecret).digest()
+    ? crypto.createHash('sha256').update(`titan-session:${rawSessionSecret}`).digest()
     : crypto.randomBytes(32);
 
-  // Optional shared API key for cross-origin Admin App -> Shared Backend calls.
-  // Never exposed to the public portfolio app.
   const configuredAdminApiKey = process.env.ADMIN_API_KEY?.trim() || '';
+  const configuredSetupToken = process.env.SETUP_TOKEN?.trim() || '';
 
   const envUsername = process.env.ADMIN_USERNAME?.trim() || '';
   const envPassword = process.env.ADMIN_PASSWORD?.trim() || '';
@@ -141,19 +138,94 @@ export function createAdminAndCmsBundle(): {
       }
     : null;
 
-  const revokedJtis = new Set<string>();
-
+  const revokedJtis = new Map<string, number>();
   const authLimiter = new SlidingWindowLimiter(MAX_AUTH_ATTEMPTS, LOCKOUT_WINDOW_MS);
+  const accountLimiter = new SlidingWindowLimiter(MAX_AUTH_ATTEMPTS * 2, LOCKOUT_WINDOW_MS);
+  const securityLimiter = new SlidingWindowLimiter(10, LOCKOUT_WINDOW_MS);
   const inquiryLimiter = new SlidingWindowLimiter(10, 15 * 60 * 1000);
+
+  const persistSessionRecord = async (input: {
+    jti: string;
+    username: string;
+    role: CrmRole;
+    userId?: string;
+    tokenVersion: number;
+    ip: string;
+    ua: string;
+    exp: number;
+  }) => {
+    if (!isSqlConfigured()) return;
+    try {
+      await db
+        .insert(adminSessions)
+        .values({
+          jti: input.jti,
+          adminUserId: input.userId || null,
+          username: input.username,
+          role: input.role,
+          tokenVersion: input.tokenVersion,
+          ipAddress: input.ip,
+          userAgent: input.ua,
+          expiresAt: new Date(input.exp * 1000),
+        })
+        .onConflictDoNothing();
+    } catch (err) {
+      console.error('[Auth] Failed to persist session record:', err instanceof Error ? err.message : err);
+    }
+  };
+
+  const revokeSessionRecord = async (jti: string) => {
+    revokedJtis.set(jti, Date.now() + SESSION_TTL_SECONDS * 1000);
+    if (revokedJtis.size > 5000) {
+      const now = Date.now();
+      for (const [k, exp] of revokedJtis.entries()) {
+        if (exp <= now) revokedJtis.delete(k);
+      }
+    }
+    if (!isSqlConfigured()) return;
+    try {
+      await db
+        .update(adminSessions)
+        .set({ revokedAt: new Date() })
+        .where(eq(adminSessions.jti, jti));
+    } catch (err) {
+      console.error('[Auth] Failed to revoke session in DB:', err instanceof Error ? err.message : err);
+    }
+  };
+
+  const verifySessionSync = (req: Request): AdminSessionUser | null => {
+    const bearerToken = extractBearerToken(req);
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const cookieToken = cookies[SESSION_COOKIE_NAME] || null;
+    const isSessionBearer = Boolean(bearerToken && !bearerToken.startsWith('ak_') && !bearerToken.startsWith('mcp_'));
+    const token = isSessionBearer ? bearerToken : cookieToken;
+    const usedBearer = isSessionBearer;
+
+    if (!token) return null;
+    const payload = verifyToken(token, sessionSecret, 'admin_session');
+    if (!payload) return null;
+    const revokedExp = revokedJtis.get(payload.jti);
+    if (revokedExp && revokedExp > Date.now()) return null;
+
+    const role = normalizeCrmRole(payload.meta?.role);
+    if (!role) return null; // Fail closed on missing/unknown role!
+
+    return {
+      username: payload.sub,
+      jti: payload.jti,
+      exp: payload.exp,
+      role,
+      displayName: payload.meta?.displayName || payload.sub,
+      userId: payload.meta?.userId || undefined,
+      usedBearer,
+    };
+  };
 
   const getActiveAuth = (): StoredAdminAuth | null => {
     if (envAuthRecord) return envAuthRecord;
     return store.getAuthRecord();
   };
 
-  // Optional shared API key guard for cross-origin Admin App -> Shared Backend calls.
-  // Same-origin /admin-console/ requests pass without needing VITE_ADMIN_API_KEY in frontend bundles.
-  // Any provided X-Admin-App-Key header must always match in constant time.
   const configuredAppUrl = process.env.APP_URL?.trim() || '';
   router.use('/api/admin', (req: Request, res: Response, next: NextFunction) => {
     if (!configuredAdminApiKey) {
@@ -192,21 +264,17 @@ export function createAdminAndCmsBundle(): {
     res.status(403).json({ error: 'Invalid or missing Admin App key.' });
   });
 
-  const requireAdminAuth = (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
-    const bearerToken = extractBearerToken(req);
-    const cookies = parseCookieHeader(req.headers.cookie);
-    const cookieToken = cookies[SESSION_COOKIE_NAME] || null;
-    const token = bearerToken || cookieToken;
-    const usedCookie = !bearerToken && Boolean(cookieToken);
-
-    if (!token) {
-      res.status(401).json({ error: 'Authentication required.' });
+  const requireAdminAuth = async (req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> => {
+    const user = verifySessionSync(req);
+    if (!user) {
+      const cookies = parseCookieHeader(req.headers.cookie);
+      if (cookies[SESSION_COOKIE_NAME]) clearSessionCookie(req, res);
+      res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
       return;
     }
 
-    // CSRF protection for cookie-authenticated state-changing requests
     const isMutating = !['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase());
-    if (usedCookie && isMutating) {
+    if (!user.usedBearer && isMutating) {
       const requestedWith = req.headers['x-requested-with'];
       if (requestedWith !== 'XMLHttpRequest') {
         res.status(403).json({ error: 'Missing required CSRF protection header.' });
@@ -214,27 +282,61 @@ export function createAdminAndCmsBundle(): {
       }
     }
 
-    const payload = verifyToken(token, sessionSecret, 'admin_session');
-    if (!payload || revokedJtis.has(payload.jti)) {
-      if (usedCookie) clearSessionCookie(req, res);
-      res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
-      return;
+    // Verify persistent session revocation & user tokenVersion when SQL is active
+    if (isSqlConfigured()) {
+      try {
+        const [sess] = await db
+          .select({ revokedAt: adminSessions.revokedAt, expiresAt: adminSessions.expiresAt, tokenVersion: adminSessions.tokenVersion })
+          .from(adminSessions)
+          .where(eq(adminSessions.jti, user.jti))
+          .limit(1);
+        if (sess && (sess.revokedAt || sess.expiresAt.getTime() <= Date.now())) {
+          if (!user.usedBearer) clearSessionCookie(req, res);
+          res.status(401).json({ error: 'Session has been revoked. Please sign in again.' });
+          return;
+        }
+        if (user.userId) {
+          const [uRow] = await db
+            .select({ isActive: adminUsers.isActive, role: adminUsers.role, tokenVersion: adminUsers.tokenVersion })
+            .from(adminUsers)
+            .where(eq(adminUsers.id, user.userId))
+            .limit(1);
+          if (!uRow || !uRow.isActive) {
+            if (!user.usedBearer) clearSessionCookie(req, res);
+            res.status(401).json({ error: 'Account is disabled or no longer exists.' });
+            return;
+          }
+          const latestRole = normalizeCrmRole(uRow.role);
+          if (!latestRole || (sess && sess.tokenVersion !== uRow.tokenVersion)) {
+            if (!user.usedBearer) clearSessionCookie(req, res);
+            res.status(401).json({ error: 'Account permissions changed. Please sign in again.' });
+            return;
+          }
+          user.role = latestRole;
+        }
+      } catch (err) {
+        console.error('[Auth] Session DB verification warning:', err instanceof Error ? err.message : err);
+      }
     }
-    req.adminUser = {
-      username: payload.sub,
-      jti: payload.jti,
-      exp: payload.exp,
-      role: normalizeCrmRole(payload.meta?.role),
-      displayName: payload.meta?.displayName || payload.sub,
-      userId: payload.meta?.userId || undefined,
-    };
+
+    req.adminUser = user;
     next();
   };
 
   const requireOwnerOnly = (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
-    requireAdminAuth(req, res, () => {
+    void requireAdminAuth(req, res, () => {
       if (req.adminUser?.role !== 'owner') {
         res.status(403).json({ error: 'Only the Owner account can perform this action.' });
+        return;
+      }
+      next();
+    });
+  };
+
+  const requireAdminModule = (moduleId: string) => (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    void requireAdminAuth(req, res, () => {
+      if (!req.adminUser || !canAccessModule(req.adminUser.role, moduleId)) {
+        res.status(403).json({ error: `Your role (${req.adminUser?.role ?? 'unknown'}) cannot access "${moduleId}".` });
         return;
       }
       next();
@@ -244,13 +346,21 @@ export function createAdminAndCmsBundle(): {
   // =========================================================================
   // PUBLIC READ-ONLY HEALTH, MEDIA & PUBLISHED CONTENT ENDPOINTS
   // =========================================================================
-  router.get('/api/health', (_req, res) => {
+  router.get('/api/health', async (_req, res) => {
     const published = store.getPublishedContent();
+    const dbPing = isSqlConfigured() ? await pingDatabase() : { ok: false, latencyMs: 0, error: 'not_configured' };
     res.setHeader('Cache-Control', 'no-store');
-    res.json({
-      ok: true,
-      service: 'portfolio-cms-backend',
+    res.status(dbPing.ok || !isSqlConfigured() ? 200 : 503).json({
+      ok: dbPing.ok || !isSqlConfigured(),
+      service: 'titan-os-backend',
       timestamp: new Date().toISOString(),
+      uptimeSeconds: Math.round(process.uptime()),
+      database: {
+        configured: isSqlConfigured(),
+        connected: dbPing.ok,
+        latencyMs: dbPing.latencyMs,
+        pool: getPoolStats(),
+      },
       publishedProjectsCount: published.projects.length,
     });
   });
@@ -370,7 +480,11 @@ export function createAdminAndCmsBundle(): {
   });
 
   router.get('/api/admin/auth/me', requireAdminAuth, (req: AuthenticatedRequest, res) => {
-    const role = req.adminUser?.role ?? 'owner';
+    const role = req.adminUser?.role;
+    if (!role) {
+      res.status(401).json({ error: 'Invalid session role.' });
+      return;
+    }
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       authenticated: true,
@@ -383,10 +497,26 @@ export function createAdminAndCmsBundle(): {
     });
   });
 
-  router.post('/api/admin/auth/setup-init', (req, res) => {
+  router.post('/api/admin/auth/setup-init', async (req, res) => {
+    const ip = getClientIp(req);
+    const limit = securityLimiter.check(`setup:${ip}`);
+    if (!limit.allowed) {
+      res.status(429).json({ error: `Too many setup attempts. Retry in ${limit.retryAfterSec}s.` });
+      return;
+    }
+    securityLimiter.recordFailure(`setup:${ip}`);
+
     if (getActiveAuth()) {
       res.status(403).json({ error: 'Admin Vault is already configured and locked.' });
       return;
+    }
+
+    if (configuredSetupToken) {
+      const providedToken = String(req.headers['x-setup-token'] || (req.body as { setupToken?: string })?.setupToken || '').trim();
+      if (!providedToken || !timingSafeStringEqual(providedToken, configuredSetupToken)) {
+        res.status(403).json({ error: 'Valid setup token is required to initialize Admin Vault.' });
+        return;
+      }
     }
 
     const body = (req.body ?? {}) as { username?: string; password?: string };
@@ -408,7 +538,7 @@ export function createAdminAndCmsBundle(): {
     const nowIso = new Date().toISOString();
     const record: StoredAdminAuth = {
       username,
-      passwordHash: hashPassword(password),
+      passwordHash: await hashPasswordAsync(password),
       recoveryCodeHashes: recoveryCodes.map((code) => hashRecoveryCode(code)),
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -416,6 +546,7 @@ export function createAdminAndCmsBundle(): {
     };
 
     store.saveAuthRecord(record);
+    securityLimiter.reset(`setup:${ip}`);
     store.logAudit(
       record.username,
       'VAULT_INITIALIZED',
@@ -425,7 +556,7 @@ export function createAdminAndCmsBundle(): {
     );
     store.recordSignIn({
       username: record.username,
-      ip: getClientIp(req),
+      ip,
       userAgent: getUserAgent(req),
       outcome: 'success',
       method: 'Initial Vault Setup',
@@ -440,6 +571,15 @@ export function createAdminAndCmsBundle(): {
       sessionSecret,
       SESSION_TTL_SECONDS
     );
+    await persistSessionRecord({
+      jti: payload.jti,
+      username: record.username,
+      role: 'owner',
+      tokenVersion: 1,
+      ip,
+      ua: getUserAgent(req),
+      exp: payload.exp,
+    });
 
     setSessionCookie(req, res, token);
     res.status(201).json({
@@ -466,9 +606,12 @@ export function createAdminAndCmsBundle(): {
     const body = (req.body ?? {}) as { username?: string; password?: string };
     const username = typeof body.username === 'string' ? body.username.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
+    const acctKey = `acct:${username.toLowerCase().slice(0, 48)}`;
 
-    const limit = authLimiter.check(ip);
-    if (!limit.allowed) {
+    const ipLimit = authLimiter.check(ip);
+    const acctLimit = username ? accountLimiter.check(acctKey) : { allowed: true, retryAfterSec: 0 };
+    if (!ipLimit.allowed || !acctLimit.allowed) {
+      const retryAfterSec = Math.max(ipLimit.retryAfterSec, acctLimit.retryAfterSec);
       store.recordSignIn({
         username: username || active.username,
         ip,
@@ -477,19 +620,20 @@ export function createAdminAndCmsBundle(): {
         method: 'Password (Rate Limited)',
       });
       res.status(429).json({
-        error: `Account temporarily locked after repeated failed attempts. Try again in ${Math.ceil(limit.retryAfterSec / 60)} minute(s).`,
+        error: `Account temporarily locked after repeated failed attempts. Try again in ${Math.ceil(retryAfterSec / 60)} minute(s).`,
         lockedOut: true,
-        retryAfterSec: limit.retryAfterSec,
+        retryAfterSec,
       });
       return;
     }
 
     // 1. Check primary Owner account (env or vault)
     const userMatch = timingSafeStringEqual(username.toLowerCase(), active.username.toLowerCase());
-    const passMatch = verifyPassword(password, userMatch ? active.passwordHash : DUMMY_PASSWORD_HASH);
+    const passMatch = await verifyPasswordAsync(password, userMatch ? active.passwordHash : DUMMY_PASSWORD_HASH);
 
     if (userMatch && passMatch) {
       authLimiter.reset(ip);
+      accountLimiter.reset(acctKey);
       const { token, payload } = signToken(
         {
           sub: active.username,
@@ -499,6 +643,15 @@ export function createAdminAndCmsBundle(): {
         sessionSecret,
         SESSION_TTL_SECONDS
       );
+      await persistSessionRecord({
+        jti: payload.jti,
+        username: active.username,
+        role: 'owner',
+        tokenVersion: 1,
+        ip,
+        ua,
+        exp: payload.exp,
+      });
 
       store.recordSignIn({
         username: active.username,
@@ -523,8 +676,8 @@ export function createAdminAndCmsBundle(): {
       return;
     }
 
-    // 2. Check role-scoped team accounts stored in PostgreSQL admin_users
-    if (username.length >= 2) {
+    // 2. Check role-scoped team accounts stored in PostgreSQL admin_users (constant-time dummy compare on miss)
+    if (username.length >= 2 && isSqlConfigured()) {
       try {
         const [teamUser] = await db
           .select()
@@ -532,10 +685,16 @@ export function createAdminAndCmsBundle(): {
           .where(and(sql`lower(${adminUsers.username}) = ${username.toLowerCase()}`, eq(adminUsers.isActive, true)))
           .limit(1);
 
-        if (teamUser && verifyPassword(password, teamUser.passwordHash)) {
+        const teamPassOk = await verifyPasswordAsync(password, teamUser ? teamUser.passwordHash : DUMMY_PASSWORD_HASH);
+        if (teamUser && teamPassOk) {
           const role = normalizeCrmRole(teamUser.role);
+          if (!role) {
+            res.status(403).json({ error: 'Account has an invalid role assignment.' });
+            return;
+          }
           const displayName = teamUser.displayName || teamUser.username;
           authLimiter.reset(ip);
+          accountLimiter.reset(acctKey);
           const { token, payload } = signToken(
             {
               sub: teamUser.username,
@@ -545,6 +704,16 @@ export function createAdminAndCmsBundle(): {
             sessionSecret,
             SESSION_TTL_SECONDS
           );
+          await persistSessionRecord({
+            jti: payload.jti,
+            username: teamUser.username,
+            role,
+            userId: teamUser.id,
+            tokenVersion: teamUser.tokenVersion ?? 1,
+            ip,
+            ua,
+            exp: payload.exp,
+          });
 
           store.recordSignIn({
             username: teamUser.username,
@@ -570,11 +739,14 @@ export function createAdminAndCmsBundle(): {
           return;
         }
       } catch (err) {
-        console.error('Team account lookup failed during login:', err);
+        console.error('Team account lookup failed during login:', err instanceof Error ? err.message : err);
+        res.status(503).json({ error: 'Authentication service temporarily unavailable.' });
+        return;
       }
     }
 
     authLimiter.recordFailure(ip);
+    if (username) accountLimiter.recordFailure(acctKey);
     const afterCheck = authLimiter.check(ip);
     store.recordSignIn({
       username: username || 'unknown',
@@ -593,7 +765,7 @@ export function createAdminAndCmsBundle(): {
     });
   });
 
-  router.post('/api/admin/auth/forgot-password', (req, res) => {
+  router.post('/api/admin/auth/forgot-password', async (req, res) => {
     const active = getActiveAuth();
     if (!active) {
       res.status(409).json({ error: 'Admin Vault is not set up yet.', setupRequired: true });
@@ -609,7 +781,9 @@ export function createAdminAndCmsBundle(): {
     const ip = getClientIp(req);
     const ua = getUserAgent(req);
     const limit = authLimiter.check(ip);
-    if (!limit.allowed) {
+    const acctLimit = accountLimiter.check('forgot:owner');
+    if (!limit.allowed || !acctLimit.allowed) {
+      const retryAfterSec = Math.max(limit.retryAfterSec, acctLimit.retryAfterSec);
       store.recordSignIn({
         username: active.username,
         ip,
@@ -618,9 +792,9 @@ export function createAdminAndCmsBundle(): {
         method: 'Password Reset (Rate Limited)',
       });
       res.status(429).json({
-        error: `Too many failed reset attempts. Try again in ${Math.ceil(limit.retryAfterSec / 60)} minute(s).`,
+        error: `Too many failed reset attempts. Try again in ${Math.ceil(retryAfterSec / 60)} minute(s).`,
         lockedOut: true,
-        retryAfterSec: limit.retryAfterSec,
+        retryAfterSec,
       });
       return;
     }
@@ -649,6 +823,7 @@ export function createAdminAndCmsBundle(): {
 
     if (!userMatch || matchedIdx === -1) {
       authLimiter.recordFailure(ip);
+      accountLimiter.recordFailure('forgot:owner');
       const afterCheck = authLimiter.check(ip);
       store.recordSignIn({
         username: username || 'unknown',
@@ -673,16 +848,16 @@ export function createAdminAndCmsBundle(): {
       return;
     }
 
-    // Consume the used one-time recovery code and save the new password hash
     active.recoveryCodeHashes = [
       ...active.recoveryCodeHashes.slice(0, matchedIdx),
       ...active.recoveryCodeHashes.slice(matchedIdx + 1),
     ];
-    active.passwordHash = hashPassword(newPassword);
+    active.passwordHash = await hashPasswordAsync(newPassword);
     active.updatedAt = new Date().toISOString();
     store.saveAuthRecord(active);
 
     authLimiter.reset(ip);
+    accountLimiter.reset('forgot:owner');
     const { token, payload } = signToken(
       {
         sub: active.username,
@@ -692,6 +867,15 @@ export function createAdminAndCmsBundle(): {
       sessionSecret,
       SESSION_TTL_SECONDS
     );
+    await persistSessionRecord({
+      jti: payload.jti,
+      username: active.username,
+      role: 'owner',
+      tokenVersion: 1,
+      ip,
+      ua,
+      exp: payload.exp,
+    });
 
     store.recordSignIn({
       username: active.username,
@@ -718,9 +902,9 @@ export function createAdminAndCmsBundle(): {
     });
   });
 
-  router.post('/api/admin/auth/logout', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+  router.post('/api/admin/auth/logout', requireAdminAuth, async (req: AuthenticatedRequest, res) => {
     if (req.adminUser) {
-      revokedJtis.add(req.adminUser.jti);
+      await revokeSessionRecord(req.adminUser.jti);
       store.logAudit(req.adminUser.username, 'LOGOUT', 'Auth', 'Admin signed out and revoked session token.');
     }
     clearSessionCookie(req, res);
@@ -757,23 +941,25 @@ export function createAdminAndCmsBundle(): {
   });
 
   router.get('/api/admin/dashboard', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+    const role = req.adminUser?.role;
+    const isOwner = role === 'owner';
     const active = getActiveAuth();
     const content = store.getContent();
     res.setHeader('Cache-Control', 'no-store');
     res.json({
-      content,
-      inquiries: store.getInquiries(),
-      auditLogs: store.getAuditLogs(),
-      signInLogs: store.getSignInLogs(),
-      media: store.listMedia(),
+      content: isOwner || role === 'account_manager' ? content : store.getPublishedContent(),
+      inquiries: role && canAccessModule(role, 'leads') ? store.getInquiries() : [],
+      auditLogs: isOwner ? store.getAuditLogs() : [],
+      signInLogs: isOwner ? store.getSignInLogs() : [],
+      media: role && canAccessModule(role, 'media') ? store.listMedia() : [],
       nextScheduledPublish: getNextScheduledItem(content),
       security: {
-        username: req.adminUser?.username ?? active?.username ?? '',
-        authMode: active?.source ?? 'vault',
+        username: req.adminUser?.username ?? '',
+        authMode: isOwner ? (active?.source ?? 'vault') : 'team_account',
         twoFactorEnabled: false,
-        remainingRecoveryCodes: active?.recoveryCodeHashes.length ?? 0,
+        remainingRecoveryCodes: isOwner ? (active?.recoveryCodeHashes.length ?? 0) : 0,
         sessionExpiresAt: (req.adminUser?.exp ?? 0) * 1000,
-        updatedAt: active?.updatedAt ?? null,
+        updatedAt: isOwner ? (active?.updatedAt ?? null) : null,
       },
     });
   });
@@ -848,15 +1034,15 @@ export function createAdminAndCmsBundle(): {
   });
 
   // =========================================================================
-  // PROJECT VERSION HISTORY & RESTORE
+  // PROJECT VERSION HISTORY & RESTORE (Owner Only)
   // =========================================================================
-  router.get('/api/admin/projects/:id/versions', requireAdminAuth, (req, res) => {
+  router.get('/api/admin/projects/:id/versions', requireOwnerOnly, (req, res) => {
     res.json({ versions: store.getProjectVersions(req.params.id) });
   });
 
   router.post(
     '/api/admin/projects/:id/versions/:versionId/restore',
-    requireAdminAuth,
+    requireOwnerOnly,
     (req: AuthenticatedRequest, res) => {
       const actor = req.adminUser?.username || 'admin';
       const result = store.restoreProjectVersion(req.params.id, req.params.versionId, actor);
@@ -880,13 +1066,13 @@ export function createAdminAndCmsBundle(): {
   );
 
   // =========================================================================
-  // MEDIA LIBRARY ENDPOINTS
+  // MEDIA LIBRARY ENDPOINTS (RBAC 'media' module)
   // =========================================================================
-  router.get('/api/admin/media', requireAdminAuth, (_req, res) => {
+  router.get('/api/admin/media', requireAdminModule('media'), (_req, res) => {
     res.json({ media: store.listMedia() });
   });
 
-  router.post('/api/admin/media', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+  router.post('/api/admin/media', requireAdminModule('media'), (req: AuthenticatedRequest, res) => {
     const actor = req.adminUser?.username || 'admin';
     const body = (req.body ?? {}) as {
       dataUrl?: string;
@@ -920,7 +1106,7 @@ export function createAdminAndCmsBundle(): {
     res.status(201).json({ asset: result.asset, media: store.listMedia(), auditEntry: audit });
   });
 
-  router.patch('/api/admin/media/:id', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+  router.patch('/api/admin/media/:id', requireAdminModule('media'), (req: AuthenticatedRequest, res) => {
     const actor = req.adminUser?.username || 'admin';
     const body = (req.body ?? {}) as { alt?: string };
     if (typeof body.alt !== 'string') {
@@ -942,7 +1128,7 @@ export function createAdminAndCmsBundle(): {
     res.json({ asset: updated, media: store.listMedia(), auditEntry: audit });
   });
 
-  router.delete('/api/admin/media/:id', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+  router.delete('/api/admin/media/:id', requireOwnerOnly, (req: AuthenticatedRequest, res) => {
     const actor = req.adminUser?.username || 'admin';
     const removed = store.deleteMedia(req.params.id);
     if (!removed) {
@@ -960,17 +1146,17 @@ export function createAdminAndCmsBundle(): {
   });
 
   // =========================================================================
-  // SIGN-IN LOGS & INQUIRIES CRM
+  // SIGN-IN LOGS (Owner Only) & INQUIRIES CRM (RBAC 'leads' module)
   // =========================================================================
-  router.get('/api/admin/signin-logs', requireAdminAuth, (_req, res) => {
+  router.get('/api/admin/signin-logs', requireOwnerOnly, (_req, res) => {
     res.json({ signInLogs: store.getSignInLogs() });
   });
 
-  router.get('/api/admin/inquiries', requireAdminAuth, (_req, res) => {
+  router.get('/api/admin/inquiries', requireAdminModule('leads'), (_req, res) => {
     res.json({ inquiries: store.getInquiries() });
   });
 
-  router.patch('/api/admin/inquiries/:id', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+  router.patch('/api/admin/inquiries/:id', requireAdminModule('leads'), (req: AuthenticatedRequest, res) => {
     const { id } = req.params;
     const body = (req.body ?? {}) as { status?: AdminInquiryStatus; notes?: string };
     const updated = store.updateInquiry(id, body);
@@ -988,7 +1174,7 @@ export function createAdminAndCmsBundle(): {
     res.json({ inquiry: updated, auditEntry: audit });
   });
 
-  router.delete('/api/admin/inquiries/:id', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+  router.delete('/api/admin/inquiries/:id', requireOwnerOnly, (req: AuthenticatedRequest, res) => {
     const { id } = req.params;
     const removed = store.deleteInquiry(id);
     if (!removed) {
@@ -1008,7 +1194,13 @@ export function createAdminAndCmsBundle(): {
   // =========================================================================
   // SECURITY (PASSWORD CHANGE & RECOVERY CODES FOR FORGOT PASSWORD)
   // =========================================================================
-  router.post('/api/admin/security/change-password', requireOwnerOnly, (req: AuthenticatedRequest, res) => {
+  router.post('/api/admin/security/change-password', requireOwnerOnly, async (req: AuthenticatedRequest, res) => {
+    const ip = getClientIp(req);
+    const limit = securityLimiter.check(`pw:${ip}`);
+    if (!limit.allowed) {
+      res.status(429).json({ error: `Too many password change attempts. Retry in ${limit.retryAfterSec}s.` });
+      return;
+    }
     const active = getActiveAuth();
     if (!active) {
       res.status(409).json({ error: 'Admin Vault not configured.' });
@@ -1027,10 +1219,12 @@ export function createAdminAndCmsBundle(): {
       newPassword?: string;
     };
 
-    if (!verifyPassword(body.currentPassword || '', active.passwordHash)) {
+    if (!(await verifyPasswordAsync(body.currentPassword || '', active.passwordHash))) {
+      securityLimiter.recordFailure(`pw:${ip}`);
       res.status(401).json({ error: 'Current password is incorrect.' });
       return;
     }
+    securityLimiter.reset(`pw:${ip}`);
 
     const nextUsername = body.newUsername?.trim() || active.username;
     const userErr = validateUsername(nextUsername);
@@ -1048,7 +1242,7 @@ export function createAdminAndCmsBundle(): {
         res.status(400).json({ error: passErr });
         return;
       }
-      nextPasswordHash = hashPassword(body.newPassword);
+      nextPasswordHash = await hashPasswordAsync(body.newPassword);
       changedFields.push('security.password');
     }
 
@@ -1070,7 +1264,13 @@ export function createAdminAndCmsBundle(): {
   router.post(
     '/api/admin/security/regenerate-recovery-codes',
     requireOwnerOnly,
-    (req: AuthenticatedRequest, res) => {
+    async (req: AuthenticatedRequest, res) => {
+      const ip = getClientIp(req);
+      const limit = securityLimiter.check(`rc:${ip}`);
+      if (!limit.allowed) {
+        res.status(429).json({ error: `Too many attempts. Retry in ${limit.retryAfterSec}s.` });
+        return;
+      }
       const active = getActiveAuth();
       if (!active || active.source === 'env') {
         res.status(400).json({
@@ -1080,10 +1280,12 @@ export function createAdminAndCmsBundle(): {
       }
 
       const body = (req.body ?? {}) as { currentPassword?: string };
-      if (!verifyPassword(body.currentPassword || '', active.passwordHash)) {
+      if (!(await verifyPasswordAsync(body.currentPassword || '', active.passwordHash))) {
+        securityLimiter.recordFailure(`rc:${ip}`);
         res.status(401).json({ error: 'Current password is required to regenerate recovery codes.' });
         return;
       }
+      securityLimiter.reset(`rc:${ip}`);
 
       const recoveryCodes = generateRecoveryCodes(8);
       active.recoveryCodeHashes = recoveryCodes.map((c) => hashRecoveryCode(c));
@@ -1101,23 +1303,7 @@ export function createAdminAndCmsBundle(): {
     }
   );
 
-  const verifySessionToken = (req: Request): AdminSessionUser | null => {
-    const bearerToken = extractBearerToken(req);
-    const cookies = parseCookieHeader(req.headers.cookie);
-    const cookieToken = cookies[SESSION_COOKIE_NAME] || null;
-    const token = bearerToken && !bearerToken.startsWith('ak_') ? bearerToken : cookieToken;
-    if (!token) return null;
-    const payload = verifyToken(token, sessionSecret, 'admin_session');
-    if (!payload || revokedJtis.has(payload.jti)) return null;
-    return {
-      username: payload.sub,
-      jti: payload.jti,
-      exp: payload.exp,
-      role: normalizeCrmRole(payload.meta?.role),
-      displayName: payload.meta?.displayName || payload.sub,
-      userId: payload.meta?.userId || undefined,
-    };
-  };
+  const verifySessionToken = (req: Request): AdminSessionUser | null => verifySessionSync(req);
 
   return { router, store, verifySessionToken };
 }

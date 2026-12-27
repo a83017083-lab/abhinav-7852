@@ -72,13 +72,21 @@ function ensureMediaDir(): void {
   }
 }
 
-function readJsonFile<T>(filename: string, fallback: T): T {
+function readJsonFile<T>(filename: string, fallback: T, failClosed = false): T {
+  const filePath = resolveDataFile(filename);
+  if (!fs.existsSync(filePath)) return fallback;
   try {
-    const filePath = resolveDataFile(filename);
-    if (!fs.existsSync(filePath)) return fallback;
     const raw = fs.readFileSync(filePath, 'utf8');
     return JSON.parse(raw) as T;
-  } catch {
+  } catch (err) {
+    if (failClosed) {
+      throw new Error(
+        `CRITICAL: Refusing to treat unreadable/corrupt "${filename}" as uninitialized: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    }
+    console.error(`[CmsStore] Failed to parse "${filename}", using fallback.`);
     return fallback;
   }
 }
@@ -91,7 +99,7 @@ function writeJsonFileAtomic(filename: string, data: unknown): void {
   fs.renameSync(tmpPath, target);
 }
 
-function assertSafeUrlsInSiteContent(content: SiteContent): string | null {
+export function assertSafeUrlsInSiteContent(content: SiteContent): string | null {
   if (!isSafePublicUrl(content.profile.portraitUrl)) {
     return 'Profile portrait URL must be http(s) or a relative path.';
   }
@@ -100,6 +108,13 @@ function assertSafeUrlsInSiteContent(content: SiteContent): string | null {
   }
   if (content.profile.bookingUrl && !isSafePublicUrl(content.profile.bookingUrl)) {
     return 'Booking URL must be http(s) or a relative path.';
+  }
+  const extraProfile = content.profile as unknown as Record<string, unknown>;
+  for (const field of ['orbitVideoUrl', 'orbitPosterUrl', 'ambientVideoHlsUrl']) {
+    const val = extraProfile[field];
+    if (typeof val === 'string' && val.trim() && !isSafePublicUrl(val)) {
+      return `Profile ${field} must be http(s) or a relative path.`;
+    }
   }
   for (const s of content.profile.socialLinks) {
     if (!isSafePublicUrl(s.url)) {
@@ -123,6 +138,15 @@ function assertSafeUrlsInSiteContent(content: SiteContent): string | null {
     }
     if (p.previewImage && !isSafePublicUrl(p.previewImage)) {
       return `Project "${p.title}" previewImage must be a valid http(s) or relative path.`;
+    }
+    const gallery = (p as unknown as Record<string, unknown>).gallery;
+    if (Array.isArray(gallery)) {
+      for (const item of gallery) {
+        const gUrl = typeof item === 'string' ? item : (item as { url?: string })?.url;
+        if (typeof gUrl === 'string' && gUrl.trim() && !isSafePublicUrl(gUrl)) {
+          return `Project "${p.title}" gallery contains an unsafe URL.`;
+        }
+      }
     }
   }
   return null;
@@ -310,7 +334,7 @@ export class CmsStore {
     this.signInLogs = readJsonFile<SignInLogEntry[]>('signin-log.json', []);
     this.projectVersions = readJsonFile<Record<string, ProjectVersionEntry[]>>('project-versions.json', {});
     this.mediaLibrary = readJsonFile<MediaAsset[]>('media-library.json', []);
-    this.authRecord = readJsonFile<StoredAdminAuth | null>('admin-auth.json', null);
+    this.authRecord = readJsonFile<StoredAdminAuth | null>('admin-auth.json', null, true);
   }
 
   private promoteScheduledIfNeeded(): void {

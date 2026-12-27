@@ -1,0 +1,85 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${SQL_USER:-titan}
+      POSTGRES_PASSWORD: ${SQL_PASSWORD:?Set SQL_PASSWORD in .env}
+      POSTGRES_DB: ${SQL_DB_NAME:-titan_os}
+    ports:
+      - "127.0.0.1:${SQL_PORT:-5432}:5432"
+    volumes:
+      - titan_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SQL_USER:-titan} -d ${SQL_DB_NAME:-titan_os}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: ${PORT:-3000}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:3000}
+      ADMIN_ORIGIN: ${ADMIN_ORIGIN:-http://localhost:3000}
+      SQL_HOST: postgres
+      SQL_PORT: 5432
+      SQL_USER: ${SQL_USER:-titan}
+      SQL_PASSWORD: ${SQL_PASSWORD:?Set SQL_PASSWORD in .env}
+      SQL_DB_NAME: ${SQL_DB_NAME:-titan_os}
+      ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:?Set ADMIN_SESSION_SECRET in .env}
+      INTEGRATION_VAULT_KEY: ${INTEGRATION_VAULT_KEY:?Set INTEGRATION_VAULT_KEY in .env}
+      AUTOMATION_CREDENTIALS_KEY: ${AUTOMATION_CREDENTIALS_KEY:?Set AUTOMATION_CREDENTIALS_KEY in .env}
+      SETUP_TOKEN: ${SETUP_TOKEN:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    ports:
+      - "${PORT:-3000}:3000"
+    volumes:
+      - titan_app_data:/app/.data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+  pg_backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${SQL_PASSWORD:?Set SQL_PASSWORD in .env}
+      SQL_USER: ${SQL_USER:-titan}
+      SQL_DB_NAME: ${SQL_DB_NAME:-titan_os}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - titan_pg_backups:/backups
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        while true; do
+          TS=$$(date -u +%Y%m%dT%H%M%SZ)
+          echo "[pg_backup] Creating compressed backup $$TS..."
+          pg_dump -h postgres -U "$$SQL_USER" -d "$$SQL_DB_NAME" -Fc -f "/backups/titan_$${TS}.dump" && \
+          find /backups -name "titan_*.dump" -mtime +$${BACKUP_RETENTION_DAYS:-14} -delete
+          echo "[pg_backup] Done. Sleeping $${BACKUP_INTERVAL_SECONDS:-86400}s"
+          sleep $${BACKUP_INTERVAL_SECONDS:-86400}
+        done
+
+volumes:
+  titan_pg_data:
+  titan_app_data:
+  titan_pg_backups:

@@ -59,6 +59,10 @@ function formatBytes(bytes: number): string {
 
 export const BackupCenterPanel: React.FC = () => {
   const [data, setData] = useState<BackupsResponse | null>(null);
+  const [dbBackups, setDbBackups] = useState<Array<{ id: string; backupName: string; backupType: string; sizeBytes: number; sha256: string; status: string; createdAt: string; verifiedAt?: string | null; tablesCount?: number }>>([]);
+  const [creatingDb, setCreatingDb] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [restoreMsg, setRestoreMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState<string | null>(null);
@@ -68,8 +72,9 @@ export const BackupCenterPanel: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await adminApiFetch<BackupsResponse>('/api/v1/backups');
+      const res = await adminApiFetch<BackupsResponse & { dbBackups?: typeof dbBackups }>('/api/v1/backups');
       setData(res);
+      setDbBackups(Array.isArray(res.dbBackups) ? res.dbBackups : []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load backup archive registry.');
     } finally {
@@ -80,6 +85,46 @@ export const BackupCenterPanel: React.FC = () => {
   useEffect(() => {
     void load();
   }, []);
+
+  const handleCreateDbSnapshot = async () => {
+    setCreatingDb(true);
+    setError(null);
+    setRestoreMsg(null);
+    try {
+      const res = await adminApiFetch<{ ok: boolean; backup?: { backupName?: string; tablesCount?: number; sizeBytes?: number } }>(
+        '/api/v1/backups/create-db-backup',
+        { method: 'POST', body: {} }
+      );
+      setRestoreMsg(`Created DB snapshot ${res.backup?.backupName || ''} (${res.backup?.tablesCount ?? 0} tables, ${formatBytes(res.backup?.sizeBytes ?? 0)}). Secrets redacted.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create DB snapshot.');
+    } finally {
+      setCreatingDb(false);
+    }
+  };
+
+  const handleVerifyRestore = async (id: string) => {
+    setRestoringId(id);
+    setError(null);
+    setRestoreMsg(null);
+    try {
+      const res = await adminApiFetch<{ ok: boolean; checksumMatch?: boolean; tableCount?: number; rowCount?: number }>(
+        `/api/v1/backups/${encodeURIComponent(id)}/verify-restore`,
+        { method: 'POST', body: {} }
+      );
+      setRestoreMsg(
+        res.ok
+          ? `Dry-run restore integrity verified: SHA-256 ${res.checksumMatch ? 'MATCH' : 'OK'}, ${res.tableCount ?? 0} tables / ${res.rowCount ?? 0} rows readable.`
+          : 'Restore verification reported issues.'
+      );
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Restore verification failed.');
+    } finally {
+      setRestoringId(null);
+    }
+  };
 
   const handleVerify = async (version: string) => {
     setVerifying(version);
@@ -105,13 +150,57 @@ export const BackupCenterPanel: React.FC = () => {
             <Archive className="w-4 h-4 text-[var(--accent)]" /> Backup & Disaster Recovery Center
           </h3>
           <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-            Download verified source code archives, PDF documentation, SQL schemas, OpenAPI & Postman specs, and checksum manifests (owner-authenticated only).
+            Create secret-redacted PostgreSQL JSON snapshots, run dry-run restore verification, and download verified archives (owner-authenticated only).
           </p>
         </div>
-        <button type="button" onClick={() => void load()} className="crm-btn-secondary py-1.5 text-xs">
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={creatingDb}
+            onClick={() => void handleCreateDbSnapshot()}
+            className="crm-btn-primary py-1.5 text-xs"
+          >
+            <Archive className="w-3.5 h-3.5" /> {creatingDb ? 'Snapshotting...' : 'Create DB Snapshot'}
+          </button>
+          <button type="button" onClick={() => void load()} className="crm-btn-secondary py-1.5 text-xs">
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+          </button>
+        </div>
       </div>
+
+      {restoreMsg && (
+        <div className="rounded-lg border border-emerald-300/70 bg-emerald-50 dark:bg-emerald-950/30 px-3.5 py-2 text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{restoreMsg}</span>
+        </div>
+      )}
+
+      {dbBackups.length > 0 && (
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] p-3.5 space-y-2">
+          <div className="text-xs font-bold text-[var(--ink-primary)]">PostgreSQL Snapshots ({dbBackups.length})</div>
+          <div className="divide-y divide-[var(--border-subtle)]">
+            {dbBackups.map((b) => (
+              <div key={b.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <div className="font-mono font-semibold text-[var(--ink-primary)] truncate">{b.backupName}</div>
+                  <div className="text-[11px] text-[var(--ink-muted)] font-mono">
+                    {formatShortDate(b.createdAt)} · {formatBytes(b.sizeBytes || 0)} · {b.status} · SHA: {(b.sha256 || '').slice(0, 12)}…
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={restoringId === b.id}
+                  onClick={() => void handleVerifyRestore(b.id)}
+                  className="crm-btn-secondary py-1 text-[11px]"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                  {restoringId === b.id ? 'Checking...' : 'Verify Restore'}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {data?.automatedScheduleNote && (
         <div className="rounded-lg border border-amber-300/70 dark:border-amber-700/50 bg-amber-50/70 dark:bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
@@ -132,7 +221,7 @@ export const BackupCenterPanel: React.FC = () => {
         <p className="text-xs text-[var(--ink-muted)] py-4">Loading backup archives...</p>
       ) : !data || !Array.isArray(data.versions) || data.versions.length === 0 ? (
         <p className="text-xs text-[var(--ink-muted)] py-6 text-center border border-dashed border-[var(--border-subtle)] rounded-lg">
-          No versioned backup packages found yet in <code>backups/</code>.
+          No versioned archive packages found yet in <code>backups/</code>. Use &quot;Create DB Snapshot&quot; above to capture a live PostgreSQL backup.
         </p>
       ) : (
         <div className="space-y-4">

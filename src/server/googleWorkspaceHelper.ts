@@ -40,11 +40,19 @@ export function parseGrantedScopes(rawScope?: string | string[] | null): string[
   return Array.from(new Set(items.map((s) => s.trim()).filter(Boolean)));
 }
 
+const GOOGLE_PARENT_SCOPES: Record<string, string[]> = {
+  gmail: ['https://mail.google.com/', 'https://www.googleapis.com/auth/gmail.modify'],
+  google_drive: ['https://www.googleapis.com/auth/drive'],
+  google_calendar: ['https://www.googleapis.com/auth/calendar'],
+  google_contacts: ['https://www.googleapis.com/auth/contacts'],
+  google_sheets: ['https://www.googleapis.com/auth/drive'],
+  google_docs: ['https://www.googleapis.com/auth/drive'],
+};
+
 /**
  * Matches which Google Workspace tools are genuinely authorized based on
  * the granted OAuth scopes returned by Google's tokeninfo endpoint.
- * A tool is authorized if ANY of its required scopes is present in grantedScopes
- * (or if a broader parent scope like drive/gmail.modify is present).
+ * A tool is authorized if ANY of its required scopes (or a broader parent scope) is present.
  */
 export function matchAuthorizedGoogleTools(
   grantedScopes: string[],
@@ -60,7 +68,8 @@ export function matchAuthorizedGoogleTools(
 
   for (const id of candidates) {
     const required = GOOGLE_WORKSPACE_TOOL_SCOPES[id] || [];
-    const hasAccess = required.some((s) => scopeSet.has(s));
+    const parents = GOOGLE_PARENT_SCOPES[id] || [];
+    const hasAccess = required.some((s) => scopeSet.has(s)) || parents.some((s) => scopeSet.has(s));
     if (hasAccess) authorized.push(id);
     else missing.push(id);
   }
@@ -74,12 +83,15 @@ export interface GoogleTokenInfoPayload {
   expires_in?: string | number;
   scope?: string;
   sub?: string;
+  aud?: string;
+  azp?: string;
   error?: string;
   error_description?: string;
 }
 
 export function validateGoogleTokenInfo(
-  info: GoogleTokenInfoPayload
+  info: GoogleTokenInfoPayload,
+  expectedClientId?: string
 ): { ok: true; expiresIn: number; grantedScopes: string[]; email: string } | { ok: false; error: string } {
   if (info.error || info.error_description) {
     return { ok: false, error: info.error_description || info.error || 'Invalid Google access token.' };
@@ -88,12 +100,16 @@ export function validateGoogleTokenInfo(
   if (!Number.isFinite(expiresIn) || expiresIn <= 0) {
     return { ok: false, error: 'Google access token has expired. Please continue with Google again.' };
   }
-  const verified =
-    info.email_verified === undefined
-      ? true
-      : info.email_verified === true || info.email_verified === 'true';
+  if (expectedClientId && expectedClientId.trim()) {
+    const target = expectedClientId.trim();
+    const audMatches = info.aud === target || info.azp === target;
+    if (!audMatches) {
+      return { ok: false, error: 'Google access token was not issued for this application.' };
+    }
+  }
+  const verified = info.email_verified === true || info.email_verified === 'true';
   if (!verified) {
-    return { ok: false, error: 'Google account email must be verified.' };
+    return { ok: false, error: 'Google account email must be explicitly verified.' };
   }
   return {
     ok: true,

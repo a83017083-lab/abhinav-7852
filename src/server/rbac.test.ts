@@ -8,12 +8,13 @@ import {
   normalizeCrmRole,
 } from './rbac.ts';
 
-test('normalizeCrmRole falls back safely to owner for legacy sessions', () => {
+test('normalizeCrmRole fails closed (returns null) for invalid or missing roles', () => {
   assert.equal(normalizeCrmRole('finance'), 'finance');
   assert.equal(normalizeCrmRole('team_member'), 'team_member');
   assert.equal(normalizeCrmRole('account_manager'), 'account_manager');
-  assert.equal(normalizeCrmRole(undefined), 'owner');
-  assert.equal(normalizeCrmRole('super_invalid'), 'owner');
+  assert.equal(normalizeCrmRole('owner'), 'owner');
+  assert.equal(normalizeCrmRole(undefined), null);
+  assert.equal(normalizeCrmRole('super_invalid'), null);
 });
 
 test('owner has access to every module including settings and team', () => {
@@ -47,7 +48,7 @@ test('AI action proposals and approval authority follow role boundaries', () => 
   assert.equal(canPerformAiAction('team_member', 'create_invoice_draft'), false);
   assert.equal(canPerformAiAction('finance', 'create_invoice_draft'), true);
   assert.equal(canApproveAiProposal('team_member', 'create_invoice_draft'), false);
-  assert.equal(canApproveAiProposal('finance', 'create_invoice_draft'), true);
+  assert.equal(canApproveAiProposal('finance', 'create_invoice_draft'), false);
   assert.equal(canApproveAiProposal('owner', 'create_invoice_draft'), true);
-  assert.equal(canApproveAiProposal('account_manager', 'update_deal_stage'), true);
+  assert.equal(canApproveAiProposal('account_manager', 'create_task'), true);
 });

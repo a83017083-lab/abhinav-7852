@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Check, Copy, KeyRound, Loader2, Play, RefreshCw, Server, Shield, X } from 'lucide-react';
+import { getApiBaseUrl } from '../api';
 import { moduleApiFetch as adminApiFetch } from './moduleApiFetch';
 import { formatShortDate } from '../crmTypes';
 
@@ -49,6 +50,17 @@ interface McpLogRow {
   createdAt: string;
 }
 
+interface ExternalMcpRow {
+  id: string;
+  name: string;
+  endpointUrl: string;
+  status: string;
+  discoveredTools: Array<{ name: string; description?: string }>;
+  lastPingAt: string | null;
+  lastError: string;
+  isEnabled: boolean;
+}
+
 export function McpServerModule({
   sessionToken,
   isDark,
@@ -58,13 +70,17 @@ export function McpServerModule({
   isDark: boolean;
   onToast: (msg: string, type?: 'success' | 'error') => void;
 }) {
-  const [tab, setTab] = useState<'overview' | 'clients' | 'tools' | 'tester' | 'logs'>('overview');
+  const [tab, setTab] = useState<'overview' | 'clients' | 'tools' | 'external' | 'tester' | 'logs'>('overview');
   const [loading, setLoading] = useState(true);
   const [server, setServer] = useState<McpServerCfg | null>(null);
-  const [stats, setStats] = useState({ toolsTotal: 0, toolsEnabled: 0, clientsApproved: 0 });
+  const [stats, setStats] = useState({ toolsTotal: 0, toolsEnabled: 0, clientsApproved: 0, resourcesCount: 4 });
   const [clients, setClients] = useState<McpClientRow[]>([]);
   const [tools, setTools] = useState<McpToolRow[]>([]);
   const [logs, setLogs] = useState<McpLogRow[]>([]);
+  const [extServers, setExtServers] = useState<ExternalMcpRow[]>([]);
+  const [extName, setExtName] = useState('');
+  const [extUrl, setExtUrl] = useState('');
+  const [extToken, setExtToken] = useState('');
 
   const [newClientName, setNewClientName] = useState('');
   const [mintedToken, setMintedToken] = useState<string | null>(null);
@@ -78,17 +94,19 @@ export function McpServerModule({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [s, c, t, l] = await Promise.all([
+      const [s, c, t, l, ext] = await Promise.all([
         adminApiFetch<{ server: McpServerCfg; stats: typeof stats }>('/api/v1/mcp/server', {}, sessionToken),
         adminApiFetch<{ clients: McpClientRow[] }>('/api/v1/mcp/clients', {}, sessionToken),
         adminApiFetch<{ tools: McpToolRow[] }>('/api/v1/mcp/tools', {}, sessionToken),
         adminApiFetch<{ logs: McpLogRow[] }>('/api/v1/mcp/logs', {}, sessionToken),
+        adminApiFetch<{ servers: ExternalMcpRow[] }>('/api/v1/mcp/external-servers', {}, sessionToken).catch(() => ({ servers: [] })),
       ]);
       setServer(s.server);
-      setStats(s.stats);
+      setStats({ ...s.stats, resourcesCount: s.stats?.resourcesCount ?? 4 });
       setClients(c.clients || []);
       setTools(t.tools || []);
       setLogs(l.logs || []);
+      setExtServers(ext.servers || []);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to load MCP Server.', 'error');
     } finally {
@@ -102,6 +120,7 @@ export function McpServerModule({
 
   const cardBg = isDark ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900';
   const mutedText = isDark ? 'text-slate-400' : 'text-slate-500';
+  const apiOrigin = getApiBaseUrl() || (typeof window !== 'undefined' ? window.location.origin : '');
 
   const updateServer = async (patch: Partial<McpServerCfg>) => {
     try {
@@ -118,15 +137,33 @@ export function McpServerModule({
     try {
       const res = await adminApiFetch<{ rawToken: string; note: string }>(
         '/api/v1/mcp/clients',
-        { method: 'POST', body: JSON.stringify({ name: newClientName.trim(), autoApprove: true }) },
+        { method: 'POST', body: JSON.stringify({ name: newClientName.trim(), autoApprove: false, allowedTools: ['get_leads', 'get_clients', 'get_tasks'] }) },
         sessionToken
       );
       setMintedToken(res.rawToken);
       setNewClientName('');
-      onToast('MCP Client token created. Copy it now!', 'success');
+      onToast('MCP Client token created (approve & copy now).', 'success');
       await load();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to create client.', 'error');
+    }
+  };
+
+  const handleAddExternalServer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await adminApiFetch(
+        '/api/v1/mcp/external-servers',
+        { method: 'POST', body: JSON.stringify({ name: extName.trim(), endpointUrl: extUrl.trim(), authToken: extToken.trim() || undefined }) },
+        sessionToken
+      );
+      setExtName('');
+      setExtUrl('');
+      setExtToken('');
+      onToast('External MCP server added (encrypted at rest).', 'success');
+      await load();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to add external MCP server.', 'error');
     }
   };
 
@@ -165,9 +202,9 @@ export function McpServerModule({
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h2 className="text-xl font-semibold tracking-tight">MCP Server</h2>
+          <h2 className="text-xl font-semibold tracking-tight">MCP Server & External Connections</h2>
           <p className={`text-xs mt-0.5 ${mutedText}`}>
-            Real Streamable HTTP JSON-RPC 2.0 MCP Server (<code>2025-03-26</code>) exposing safe CRM & integration tools. Zero raw SQL exposure.
+            Streamable HTTP JSON-RPC 2.0 MCP Server (<code>2025-03-26</code>) + External MCP client manager. Fail-closed tool permissions & zero raw SQL exposure.
           </p>
         </div>
         <button type="button" onClick={load} className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border ${cardBg}`}>
@@ -180,6 +217,7 @@ export function McpServerModule({
           { id: 'overview', label: 'Server Config' },
           { id: 'clients', label: `Clients (${clients.length})` },
           { id: 'tools', label: `Tools (${tools.length})` },
+          { id: 'external', label: `External MCP (${extServers.length})` },
           { id: 'tester', label: 'Live Tool Tester' },
           { id: 'logs', label: `Logs (${logs.length})` },
         ].map((t) => (
@@ -212,11 +250,11 @@ export function McpServerModule({
               </button>
             </div>
             <div className="text-xs space-y-2">
-              <div className="flex justify-between"><span className={mutedText}>Protocol</span><code className="font-mono">{server.protocolVersion}</code></div>
-              <div className="flex justify-between"><span className={mutedText}>RPC Endpoint</span><code className="font-mono">{window.location.origin}{server.endpointPath}</code></div>
-              <div className="flex justify-between"><span className={mutedText}>Alias Endpoint</span><code className="font-mono">{window.location.origin}/mcp</code></div>
-              <div className="flex justify-between"><span className={mutedText}>Auth</span><span>SHA-256 Bearer Token (<code>mcp_live_...</code>)</span></div>
-              <div className="flex justify-between"><span className={mutedText}>Rate Limit</span><span>{server.rateLimitPerMinute} req / min / client</span></div>
+              <div className="flex justify-between gap-2"><span className={mutedText}>Protocol</span><code className="font-mono">{server.protocolVersion}</code></div>
+              <div className="flex justify-between gap-2"><span className={mutedText}>RPC Endpoint</span><code className="font-mono break-all text-right">{apiOrigin}{server.endpointPath}</code></div>
+              <div className="flex justify-between gap-2"><span className={mutedText}>Alias Endpoint</span><code className="font-mono break-all text-right">{apiOrigin}/mcp</code></div>
+              <div className="flex justify-between gap-2"><span className={mutedText}>Auth</span><span>SHA-256 Bearer Token (<code>mcp_live_...</code>)</span></div>
+              <div className="flex justify-between gap-2"><span className={mutedText}>Rate Limit</span><span>{server.rateLimitPerMinute} req / min / client</span></div>
               <div className="flex justify-between items-center pt-2 border-t border-slate-200 dark:border-slate-800">
                 <span>Require Approval for Write Tools</span>
                 <input
@@ -233,11 +271,58 @@ export function McpServerModule({
             <div className="grid grid-cols-3 gap-3 text-center">
               <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800"><div className="text-xl font-semibold">{stats.toolsEnabled}</div><div className={`text-[10px] ${mutedText}`}>Enabled Tools</div></div>
               <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800"><div className="text-xl font-semibold">{stats.clientsApproved}</div><div className={`text-[10px] ${mutedText}`}>Active Clients</div></div>
-              <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800"><div className="text-xl font-semibold">4</div><div className={`text-[10px] ${mutedText}`}>Safe Resources</div></div>
+              <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800"><div className="text-xl font-semibold">{stats.resourcesCount}</div><div className={`text-[10px] ${mutedText}`}>Safe Resources</div></div>
             </div>
             <p className={`text-xs ${mutedText}`}>
-              Exposed resources: <code>crm://schema</code>, <code>crm://services</code>, <code>crm://automations</code>, <code>crm://integrations</code>. Credential vaults and raw SQL execution are never exposed.
+              Exposed resources: <code>crm://schema</code>, <code>crm://services</code>, <code>crm://automations</code>, <code>crm://integrations</code>. Empty client allowlists fail closed (zero tools).
             </p>
+          </div>
+        </div>
+      ) : tab === 'external' ? (
+        <div className="space-y-4">
+          <form onSubmit={handleAddExternalServer} className={`rounded-xl border p-4 grid grid-cols-1 sm:grid-cols-[1fr_1.4fr_1fr_auto] gap-2 ${cardBg}`}>
+            <input required value={extName} onChange={(e) => setExtName(e.target.value)} placeholder="Server name (e.g. GitHub MCP)" className={`px-3 py-2 text-xs rounded-lg border ${cardBg}`} />
+            <input required type="url" value={extUrl} onChange={(e) => setExtUrl(e.target.value)} placeholder="https://mcp.example.com/mcp" className={`px-3 py-2 text-xs rounded-lg border font-mono ${cardBg}`} />
+            <input type="password" value={extToken} onChange={(e) => setExtToken(e.target.value)} placeholder="Bearer token (optional, encrypted)" className={`px-3 py-2 text-xs rounded-lg border ${cardBg}`} />
+            <button type="submit" className="px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 text-white dark:bg-blue-600">Add Server</button>
+          </form>
+          <div className="space-y-2">
+            {extServers.length === 0 ? (
+              <div className={`rounded-xl border p-8 text-center text-xs ${cardBg} ${mutedText}`}>No external MCP servers configured yet.</div>
+            ) : (
+              extServers.map((s) => (
+                <div key={s.id} className={`rounded-xl border p-4 flex flex-wrap items-center justify-between gap-3 text-xs ${cardBg}`}>
+                  <div className="min-w-0">
+                    <div className="font-semibold">{s.name} <span className={`ml-2 text-[10px] px-1.5 py-0.5 rounded border ${s.status === 'connected' ? 'border-emerald-500/40 text-emerald-600' : 'border-slate-400/40 text-slate-500'}`}>{s.status}</span></div>
+                    <div className={`font-mono text-[11px] truncate ${mutedText}`}>{s.endpointUrl}</div>
+                    {s.lastError && <div className="text-rose-500 text-[11px] mt-0.5">{s.lastError}</div>}
+                    <div className={`text-[11px] mt-1 ${mutedText}`}>Discovered tools: {s.discoveredTools?.length || 0} {s.lastPingAt ? `• Checked ${formatShortDate(s.lastPingAt)}` : ''}</div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const r = await adminApiFetch<{ ok: boolean; error?: string; tools?: unknown[] }>(`/api/v1/mcp/external-servers/${s.id}/ping`, { method: 'POST' }, sessionToken);
+                          onToast(r.ok ? `Connected! Discovered ${r.tools?.length || 0} tool(s).` : (r.error || 'Ping failed'), r.ok ? 'success' : 'error');
+                          load();
+                        } catch (err) { onToast(err instanceof Error ? err.message : 'Ping failed', 'error'); }
+                      }}
+                      className={`px-3 py-1.5 rounded-lg border ${cardBg}`}
+                    >Ping & Discover</button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await adminApiFetch(`/api/v1/mcp/external-servers/${s.id}`, { method: 'DELETE' }, sessionToken);
+                        onToast('Removed external MCP server.', 'success');
+                        load();
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg text-rose-600 hover:bg-rose-500/10"
+                    >Delete</button>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
       ) : tab === 'clients' ? (
@@ -274,46 +359,68 @@ export function McpServerModule({
           )}
 
           <div className={`rounded-xl border overflow-hidden ${cardBg}`}>
-            <table className="w-full text-xs text-left">
-              <thead className={isDark ? 'bg-slate-800/60' : 'bg-slate-50'}>
-                <tr>
-                  <th className="px-4 py-2.5">Client</th>
-                  <th className="px-4 py-2.5">Prefix</th>
-                  <th className="px-4 py-2.5">Status</th>
-                  <th className="px-4 py-2.5">Last Used</th>
-                  <th className="px-4 py-2.5 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {clients.map((c) => (
-                  <tr key={c.id}>
-                    <td className="px-4 py-3 font-medium">{c.name}</td>
-                    <td className="px-4 py-3 font-mono text-[11px]">{c.tokenPrefix}…</td>
-                    <td className="px-4 py-3">{c.status}</td>
-                    <td className={`px-4 py-3 ${mutedText}`}>{c.lastUsedAt ? formatShortDate(c.lastUsedAt) : 'Never'}</td>
-                    <td className="px-4 py-3 text-right space-x-2">
-                      {c.status !== 'revoked' ? (
-                        <button
-                          type="button"
-                          onClick={async () => { await adminApiFetch(`/api/v1/mcp/clients/${c.id}/revoke`, { method: 'POST' }, sessionToken); load(); }}
-                          className="text-rose-600 hover:underline"
-                        >
-                          Revoke
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={async () => { await adminApiFetch(`/api/v1/mcp/clients/${c.id}/approve`, { method: 'POST' }, sessionToken); load(); }}
-                          className="text-emerald-600 hover:underline"
-                        >
-                          Re-approve
-                        </button>
-                      )}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className={isDark ? 'bg-slate-800/60' : 'bg-slate-50'}>
+                  <tr>
+                    <th className="px-4 py-2.5">Client</th>
+                    <th className="px-4 py-2.5">Prefix</th>
+                    <th className="px-4 py-2.5">Status</th>
+                    <th className="px-4 py-2.5">Last Used</th>
+                    <th className="px-4 py-2.5 text-right">Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {clients.map((c) => (
+                    <tr key={c.id}>
+                      <td className="px-4 py-3 font-medium">{c.name}</td>
+                      <td className="px-4 py-3 font-mono text-[11px]">{c.tokenPrefix}…</td>
+                      <td className="px-4 py-3">{c.status}</td>
+                      <td className={`px-4 py-3 ${mutedText}`}>{c.lastUsedAt ? formatShortDate(c.lastUsedAt) : 'Never'}</td>
+                      <td className="px-4 py-3 text-right space-x-2">
+                        {c.status !== 'revoked' ? (
+                          <>
+                            {c.status === 'pending' && (
+                              <button
+                                type="button"
+                                onClick={async () => { await adminApiFetch(`/api/v1/mcp/clients/${c.id}/approve`, { method: 'POST' }, sessionToken); load(); }}
+                                className="text-emerald-600 hover:underline"
+                              >
+                                Approve
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={async () => { await adminApiFetch(`/api/v1/mcp/clients/${c.id}/revoke`, { method: 'POST' }, sessionToken); load(); }}
+                              className="text-rose-600 hover:underline"
+                            >
+                              Revoke
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={async () => { await adminApiFetch(`/api/v1/mcp/clients/${c.id}/approve`, { method: 'POST' }, sessionToken); load(); }}
+                              className="text-emerald-600 hover:underline"
+                            >
+                              Re-approve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => { await adminApiFetch(`/api/v1/mcp/clients/${c.id}`, { method: 'DELETE' }, sessionToken); load(); }}
+                              className="text-rose-600 hover:underline"
+                            >
+                              Delete
+                            </button>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       ) : tab === 'tools' ? (

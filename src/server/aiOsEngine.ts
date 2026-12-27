@@ -52,7 +52,9 @@ export interface CrmLiveSnapshot {
 export interface ProposedAiAction {
   actionType:
     | 'create_lead'
+    | 'create_company'
     | 'create_task'
+    | 'create_follow_up'
     | 'create_client_request'
     | 'create_invoice_draft'
     | 'draft_communication'
@@ -128,6 +130,18 @@ export function buildAiSystemPrompt(input: {
 
 function moneySum(items: Array<{ amount: string | number }>): number {
   return Math.round(items.reduce((acc, x) => acc + (Number(x.amount) || 0), 0) * 100) / 100;
+}
+
+function formatGroupedMoney(items: Array<{ amount: string | number; currency?: string | null }>): string {
+  if (items.length === 0) return '0';
+  const totals = new Map<string, number>();
+  for (const item of items) {
+    const cur = (item.currency || 'INR').toUpperCase();
+    totals.set(cur, Math.round(((totals.get(cur) ?? 0) + (Number(item.amount) || 0)) * 100) / 100);
+  }
+  return Array.from(totals.entries())
+    .map(([cur, val]) => `${cur} ${val.toLocaleString()}`)
+    .join(' + ');
 }
 
 export function buildSourceChips(snapshot: CrmLiveSnapshot): AiSourceChip[] {
@@ -262,7 +276,7 @@ export function buildDirectSqlAnswer(
     if (/retainer|mrr/.test(q)) {
       sources.push({ module: 'invoices', label: 'Retainers', count: snapshot.retainers.length });
       return {
-        reply: `Verified from CRM database: **${activeRetainers.length} active retainer(s)** totalling **INR ${mrr.toLocaleString()}/month**.`,
+        reply: `Verified from CRM database: **${activeRetainers.length} active retainer(s)** totalling **${formatGroupedMoney(activeRetainers.map((r) => ({ amount: r.monthlyAmount, currency: r.currency })))}/month**.`,
         sources,
         confidence: 'verified',
       };
@@ -270,21 +284,26 @@ export function buildDirectSqlAnswer(
 
     if (/expense/.test(q)) {
       sources.push({ module: 'invoices', label: 'Expenses', count: snapshot.expenses.length });
+      const expText = formatGroupedMoney(monthlyExpenses.map((e) => ({ amount: e.amount, currency: e.currency })));
+      const revText = formatGroupedMoney(paidThisMonth.map((i) => ({ amount: i.total, currency: i.currency })));
       return {
-        reply: `Verified from CRM database: This month's recorded expenses total **INR ${monthExpTotal.toLocaleString()}** across **${monthlyExpenses.length} entry(ies)**. Net cash vs collected revenue this month: **INR ${(monthRevTotal - monthExpTotal).toLocaleString()}**.`,
+        reply: `Verified from CRM database: This month's recorded expenses total **${expText}** across **${monthlyExpenses.length} entry(ies)**. Collected revenue this month: **${revText}**.`,
         sources,
         confidence: 'verified',
       };
     }
 
+    const revSummary = formatGroupedMoney(paidThisMonth.map((i) => ({ amount: i.total, currency: i.currency })));
+    const mrrSummary = formatGroupedMoney(activeRetainers.map((r) => ({ amount: r.monthlyAmount, currency: r.currency })));
+    const expSummary = formatGroupedMoney(monthlyExpenses.map((e) => ({ amount: e.amount, currency: e.currency })));
     return {
       reply: [
         `Verified financial summary from CRM database:`,
-        `- **Collected this month:** INR ${monthRevTotal.toLocaleString()} (${paidThisMonth.length} paid invoice(s))`,
+        `- **Collected this month:** ${revSummary} (${paidThisMonth.length} paid invoice(s))`,
         `- **Pending invoices:** ${pending.length} (${overdue.length} overdue)`,
-        `- **Active retainer MRR:** INR ${mrr.toLocaleString()} (${activeRetainers.length} retainer(s))`,
-        `- **Expenses this month:** INR ${monthExpTotal.toLocaleString()}`,
-        `- **Net this month:** INR ${(monthRevTotal - monthExpTotal).toLocaleString()}`,
+        `- **Active retainer MRR:** ${mrrSummary} (${activeRetainers.length} retainer(s))`,
+        `- **Expenses this month:** ${expSummary}`,
+        `- **Net (same-currency baseline):** INR ${(monthRevTotal - monthExpTotal).toLocaleString()}`,
       ].join('\n'),
       sources,
       confidence: 'verified',
@@ -337,8 +356,16 @@ export function buildDirectSqlAnswer(
       };
     }
     const lines = open.slice(0, 8).map((d) => `- **${d.title}** — ${d.stage} (${d.currency} ${Number(d.estimatedValue).toLocaleString()})`);
+    const groupedDeals = open.reduce<Record<string, number>>((acc, d) => {
+      const c = (d.currency || 'INR').toUpperCase();
+      acc[c] = Math.round(((acc[c] ?? 0) + (Number(d.estimatedValue) || 0)) * 100) / 100;
+      return acc;
+    }, {});
+    const valLabel = Object.entries(groupedDeals)
+      .map(([c, v]) => `${c} ${v.toLocaleString()}`)
+      .join(' + ');
     return {
-      reply: `Verified from CRM database: **${open.length} pending deal(s)** worth **${val.toLocaleString()}**:\n${lines.join('\n')}`,
+      reply: `Verified from CRM database: **${open.length} pending deal(s)** worth **${valLabel || String(val)}**:\n${lines.join('\n')}`,
       sources,
       confidence: 'verified',
     };
@@ -451,8 +478,49 @@ export function detectProposalIntent(
   const text = rawQuery.trim();
   const lower = text.toLowerCase();
 
+  // Ignore purely informational questions even if they mention "add"/"create"
+  if (/^(how|what|why|when|where|who|which|list|show|tell|explain|can you tell)\b/i.test(text) && text.endsWith('?')) {
+    return null;
+  }
+
   const isActionRequest = /\b(create|add|draft|make|prepare|schedule|log|send|open)\b/.test(lower);
   if (!isActionRequest) return null;
+
+  // Company proposal
+  if (/\bcompany\b|\baccount\b/.test(lower) && canPerformAiAction(role, 'create_company')) {
+    const cleanName = text
+      .replace(/^(please\s+)?(create|add|make|register)\s+(a\s+|an\s+)?(new\s+)?(company|account)\s*(named|called|for|:|-)?\s*/i, '')
+      .trim()
+      .slice(0, 120);
+    if (cleanName.length >= 2) {
+      return {
+        actionType: 'create_company',
+        title: `New company: ${cleanName}`,
+        summary: 'Draft company record prepared for approval before saving to CRM.',
+        affectedEntity: 'companies',
+        payload: { name: cleanName, notes: `Drafted from AI OS request: "${text.slice(0, 300)}"` },
+      };
+    }
+  }
+
+  // Follow-up reminder proposal
+  if (/\bfollow[- ]?up\b|\breminder\b/.test(lower) && !/\btask\b/.test(lower) && canPerformAiAction(role, 'create_follow_up')) {
+    const cleanTitle = text
+      .replace(/^(please\s+)?(create|add|schedule|set|make|prepare)\s+(a\s+|an\s+)?(new\s+)?(follow[- ]?up|reminder)\s*(to|for|:|-)?\s*/i, '')
+      .trim()
+      .slice(0, 140);
+    return {
+      actionType: 'create_follow_up',
+      title: cleanTitle.length >= 2 ? cleanTitle : 'Follow-up reminder',
+      summary: 'Follow-up reminder drafted for approval. No CRM record will be created until approved.',
+      affectedEntity: 'crm_follow_ups',
+      payload: {
+        title: cleanTitle.length >= 2 ? cleanTitle : 'Follow-up reminder',
+        channel: /email/.test(lower) ? 'email' : /whatsapp/.test(lower) ? 'whatsapp' : /call/.test(lower) ? 'call' : 'manual',
+        notes: `Drafted from AI OS request: "${text.slice(0, 300)}"`,
+      },
+    };
+  }
 
   // Task proposal
   if (/\btask\b|\bfollow[- ]?up\b|\breminder\b/.test(lower) && canPerformAiAction(role, 'create_task')) {
@@ -513,6 +581,7 @@ export function detectProposalIntent(
 
   // Communication draft (NEVER auto-sent)
   if (/\b(email|message|reply|draft|whatsapp)\b/.test(lower) && canPerformAiAction(role, 'draft_communication')) {
+    const emailMatch = text.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
     return {
       actionType: 'draft_communication',
       title: 'Draft follow-up communication',
@@ -521,23 +590,25 @@ export function detectProposalIntent(
       payload: {
         channel: /whatsapp/.test(lower) ? 'whatsapp' : 'email',
         subject: 'Follow-up from VECTORA AI',
-        recipientAddress: 'recipient@example.com',
+        recipientAddress: emailMatch ? emailMatch[0].toLowerCase() : '',
         body: `Draft requested via AI OS:\n\n"${text.slice(0, 500)}"\n\n(Review recipient and copy before saving as a CRM draft.)`,
       },
     };
   }
 
-  // Invoice draft
+  // Invoice draft (ignore quarter/year numbers like Q2 2026)
   if (/\binvoice\b/.test(lower) && canPerformAiAction(role, 'create_invoice_draft')) {
-    const amountMatch = text.match(/\d[\d,]*(?:\.\d{1,2})?/);
-    const amount = amountMatch ? Number(amountMatch[0].replace(/,/g, '')) || 0 : 0;
+    const cleanedForAmount = text.replace(/\bQ[1-4]\b/gi, '').replace(/\b20\d{2}\b/g, '');
+    const explicitMoney = cleanedForAmount.match(/(?:₹|rs\.?|inr|\$|usd|eur|€|for|amount|of)\s*(\d[\d,]*(?:\.\d{1,2})?)/i);
+    const amount = explicitMoney ? Number(explicitMoney[1].replace(/,/g, '')) || 0 : 0;
+    const currency = /\$|\busd\b/i.test(text) ? 'USD' : /€|\beur\b/i.test(text) ? 'EUR' : 'INR';
     return {
       actionType: 'create_invoice_draft',
-      title: `Draft invoice (${amount > 0 ? `INR ${amount.toLocaleString()}` : 'amount pending'})`,
+      title: `Draft invoice (${amount > 0 ? `${currency} ${amount.toLocaleString()}` : 'amount pending'})`,
       summary: 'Invoice draft prepared for explicit approval. It will be created with status "draft" (never marked paid automatically).',
       affectedEntity: 'invoices',
       payload: {
-        currency: 'INR',
+        currency,
         description: text.slice(0, 140),
         amount,
       },

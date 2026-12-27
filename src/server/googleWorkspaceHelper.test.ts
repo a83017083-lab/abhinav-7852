@@ -44,21 +44,37 @@ test('matchAuthorizedGoogleTools respects requested subset', () => {
   assert.deepEqual(res.missing, ['gmail']);
 });
 
-test('validateGoogleTokenInfo rejects expired or errored payloads', () => {
+test('validateGoogleTokenInfo rejects expired, errored, unverified, or wrong-audience payloads', () => {
   assert.equal(validateGoogleTokenInfo({ error: 'invalid_token' }).ok, false);
-  assert.equal(validateGoogleTokenInfo({ expires_in: '0', email: 'a@b.com' }).ok, false);
+  assert.equal(validateGoogleTokenInfo({ expires_in: '0', email: 'a@b.com', email_verified: true }).ok, false);
   assert.equal(validateGoogleTokenInfo({ expires_in: '3600', email: 'a@b.com', email_verified: 'false' }).ok, false);
+  assert.equal(validateGoogleTokenInfo({ expires_in: '3600', email: 'a@b.com' }).ok, false);
+  assert.equal(
+    validateGoogleTokenInfo(
+      { expires_in: '3600', email: 'a@b.com', email_verified: true, aud: 'other-client' },
+      'expected-client'
+    ).ok,
+    false
+  );
 
-  const ok = validateGoogleTokenInfo({
-    expires_in: '3599',
-    email: 'Owner@Example.com',
-    email_verified: 'true',
-    scope: 'https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/documents',
-  });
+  const ok = validateGoogleTokenInfo(
+    {
+      expires_in: '3599',
+      email: 'Owner@Example.com',
+      email_verified: 'true',
+      aud: 'expected-client',
+      scope: 'https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/documents',
+    },
+    'expected-client'
+  );
   assert.equal(ok.ok, true);
   if (ok.ok) {
     assert.equal(ok.email, 'owner@example.com');
     assert.equal(ok.expiresIn, 3599);
     assert.equal(ok.grantedScopes.length, 2);
   }
+
+  const parent = matchAuthorizedGoogleTools(['https://www.googleapis.com/auth/drive']);
+  assert.ok(parent.authorized.includes('google_drive'));
+  assert.ok(parent.authorized.includes('google_sheets'));
 });

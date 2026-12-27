@@ -330,6 +330,24 @@ export function AutomationCenterModule({
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                 <div className="flex items-center gap-1.5">
+                  {!wf.isTemplate && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const action = wf.status === 'active' ? 'pause' : 'resume';
+                        try {
+                          await adminApiFetch(`/api/v1/automations/workflows/${wf.id}/${action}`, { method: 'POST' }, sessionToken);
+                          onToast(`Workflow ${action === 'pause' ? 'paused' : 'resumed'}.`, 'success');
+                          await load();
+                        } catch (err) {
+                          onToast(err instanceof Error ? err.message : `Failed to ${action} workflow.`, 'error');
+                        }
+                      }}
+                      className={`px-2 py-1 text-[11px] rounded border ${wf.status === 'active' ? 'border-amber-500/40 text-amber-700' : 'border-emerald-500/40 text-emerald-700'}`}
+                    >
+                      {wf.status === 'active' ? 'Pause' : 'Resume'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleDuplicate(wf.id)}

@@ -43,12 +43,20 @@ const optionalDate = z
 
 export function createCrmModulesRouter(requireAdmin: RequestHandler): Router {
   const router = Router();
-  router.use(requireAdmin);
+  router.use(requireAdmin, (req: AuthReq, res: Response, next: NextFunction) => {
+    const role = normalizeCrmRole(req.adminUser?.role);
+    if (!role) {
+      res.status(403).json({ error: 'Invalid session role.' });
+      return;
+    }
+    if (req.adminUser) req.adminUser.role = role;
+    next();
+  });
 
   const requireMod = (mod: string): RequestHandler => {
     return (req: AuthReq, res: Response, next: NextFunction) => {
       const role = normalizeCrmRole(req.adminUser?.role);
-      if (!canAccessModule(role, mod)) {
+      if (!role || !canAccessModule(role, mod)) {
         res.status(403).json({ error: `Your role does not have access to ${mod}.` });
         return;
       }
@@ -65,7 +73,7 @@ export function createCrmModulesRouter(requireAdmin: RequestHandler): Router {
   };
 
   const actor = (req: AuthReq) => req.adminUser?.username || 'admin';
-  const roleOf = (req: AuthReq) => normalizeCrmRole(req.adminUser?.role);
+  const roleOf = (req: AuthReq): CrmRole => normalizeCrmRole(req.adminUser?.role)!;
 
   // ===========================================================================
   // 1. TEAM DIRECTORY & WORKLOAD
@@ -220,6 +228,10 @@ export function createCrmModulesRouter(requireAdmin: RequestHandler): Router {
     if (pErr) return void res.status(400).json({ error: pErr });
 
     try {
+      const envOwner = (process.env.ADMIN_USERNAME || '').trim().toLowerCase();
+      if (envOwner && parsed.data.username.trim().toLowerCase() === envOwner) {
+        return void res.status(409).json({ error: 'Username collides with primary Owner account.' });
+      }
       const [exists] = await db
         .select({ id: adminUsers.id })
         .from(adminUsers)
@@ -239,6 +251,7 @@ export function createCrmModulesRouter(requireAdmin: RequestHandler): Router {
           passwordHash: hashPassword(parsed.data.password),
           totpSecret: 'DISABLED',
           isActive: true,
+          tokenVersion: 1,
         })
         .returning({
           id: adminUsers.id,
@@ -266,17 +279,31 @@ export function createCrmModulesRouter(requireAdmin: RequestHandler): Router {
 
   router.patch('/team/accounts/:id', requireOwner, async (req: AuthReq, res) => {
     if (!isUuid(req.params.id)) return void res.status(400).json({ error: 'Invalid ID.' });
-    const patch: Record<string, unknown> = { updatedAt: new Date() };
-    if (typeof req.body?.isActive === 'boolean') patch.isActive = req.body.isActive;
-    if (typeof req.body?.role === 'string' && CRM_ROLES.includes(req.body.role as CrmRole) && req.body.role !== 'owner') {
-      patch.role = req.body.role;
-    }
-    if (typeof req.body?.newPassword === 'string' && req.body.newPassword.length > 0) {
-      const pErr = validatePasswordStrength(req.body.newPassword);
-      if (pErr) return void res.status(400).json({ error: pErr });
-      patch.passwordHash = hashPassword(req.body.newPassword);
-    }
     try {
+      const [existing] = await db.select().from(adminUsers).where(eq(adminUsers.id, req.params.id)).limit(1);
+      if (!existing) return void res.status(404).json({ error: 'Account not found.' });
+      if (existing.role === 'owner' && req.body?.isActive === false) {
+        return void res.status(403).json({ error: 'Cannot disable an Owner account.' });
+      }
+      const patch: Record<string, unknown> = { updatedAt: new Date() };
+      let revokeSessions = false;
+      if (typeof req.body?.isActive === 'boolean') {
+        patch.isActive = req.body.isActive;
+        if (!req.body.isActive) revokeSessions = true;
+      }
+      if (typeof req.body?.role === 'string' && CRM_ROLES.includes(req.body.role as CrmRole) && req.body.role !== 'owner' && existing.role !== 'owner') {
+        patch.role = req.body.role;
+        revokeSessions = true;
+      }
+      if (typeof req.body?.newPassword === 'string' && req.body.newPassword.length > 0) {
+        const pErr = validatePasswordStrength(req.body.newPassword);
+        if (pErr) return void res.status(400).json({ error: pErr });
+        patch.passwordHash = hashPassword(req.body.newPassword);
+        revokeSessions = true;
+      }
+      if (revokeSessions) {
+        patch.tokenVersion = (existing.tokenVersion ?? 1) + 1;
+      }
       const [updated] = await db
         .update(adminUsers)
         .set(patch)
@@ -288,8 +315,14 @@ export function createCrmModulesRouter(requireAdmin: RequestHandler): Router {
           role: adminUsers.role,
           isActive: adminUsers.isActive,
         });
-      if (!updated) return void res.status(404).json({ error: 'Account not found.' });
-      res.json({ account: updated });
+      await logCrmActivity({
+        actor: actor(req),
+        action: 'TEAM_ACCOUNT_UPDATED',
+        module: 'team',
+        targetId: updated.id,
+        detail: `Updated team account "${updated.username}"${revokeSessions ? ' (active sessions invalidated)' : ''}.`,
+      });
+      res.json({ account: updated, sessionsInvalidated: revokeSessions });
     } catch (err) {
       dbErr(res, err, 'Failed to update account');
     }

@@ -77,9 +77,30 @@ export function AiAgentsModule({
         sessionToken
       );
       setAgents((prev) => prev.map((a) => (a.id === selected.id ? { ...a, ...res.agent } : a)));
+      setSelected((prev) => (prev && prev.id === selected.id ? { ...prev, ...res.agent } : prev));
       onToast('Agent configuration saved.', 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to save agent.', 'error');
+    }
+  };
+
+  const handleToggleTool = async (toolName: string, field: 'isAllowed' | 'requiresApproval') => {
+    if (!selected) return;
+    const nextTools = (selected.tools || []).map((t) =>
+      t.toolName === toolName ? { ...t, [field]: !t[field] } : t
+    );
+    try {
+      const res = await adminApiFetch<{ tools: AgentRow['tools'] }>(
+        `/api/v1/ai-agents/${selected.id}/tools`,
+        { method: 'PATCH', body: JSON.stringify({ tools: nextTools }) },
+        sessionToken
+      );
+      const updated = res.tools || nextTools;
+      setSelected((prev) => (prev ? { ...prev, tools: updated } : prev));
+      setAgents((prev) => prev.map((a) => (a.id === selected.id ? { ...a, tools: updated } : a)));
+      onToast(`Updated tool permission for ${toolName}.`, 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to update tool permissions.', 'error');
     }
   };
 
@@ -95,6 +116,9 @@ export function AiAgentsModule({
         sessionToken
       );
       setReply(res.reply);
+      const nowIso = new Date().toISOString();
+      setSelected((prev) => (prev && prev.id === selected.id ? { ...prev, runCount: (prev.runCount || 0) + 1, lastRunAt: nowIso } : prev));
+      setAgents((prev) => prev.map((a) => (a.id === selected.id ? { ...a, runCount: (a.runCount || 0) + 1, lastRunAt: nowIso } : a)));
       onToast('Agent completed grounded run.', 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Agent run failed.', 'error');
@@ -112,7 +136,7 @@ export function AiAgentsModule({
       <div>
         <h2 className="text-xl font-semibold tracking-tight">AI Agents</h2>
         <p className={`text-xs mt-0.5 ${mutedText}`}>
-          Configure specialized CRM agents powered by server-managed Google Gemini, linked to MCP tools with high-impact approval boundaries.
+          Configure specialized CRM agents powered by multi-provider AI (Gemini, OpenAI, Anthropic), linked to MCP tools with high-impact approval boundaries.
         </p>
       </div>
 
@@ -161,11 +185,14 @@ export function AiAgentsModule({
                   onChange={(e) => setSelected({ ...selected, model: e.target.value })}
                   className={`w-full px-3 py-2 rounded-lg border ${cardBg}`}
                 >
-                  <option value="gemini-helium">gemini-helium (Fast / Balanced)</option>
-                  <option value="gemini-helium-deep">gemini-helium-deep (Reasoning)</option>
+                  <option value="gemini-helium">gemini-helium (Gemini Balanced)</option>
+                  <option value="gemini-4-neon">gemini-4-neon (Gemini Reasoning)</option>
+                  <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Gemini Fast)</option>
+                  <option value="gpt-4o-mini">gpt-4o-mini (OpenAI)</option>
+                  <option value="claude-sonnet-4-20250514">claude-sonnet-4 (Anthropic)</option>
                 </select>
               </div>
-              <div className="flex items-end gap-4 pb-2">
+              <div className="flex flex-wrap items-end gap-4 pb-2">
                 <label className="flex items-center gap-1.5 cursor-pointer">
                   <input type="checkbox" checked={selected.isEnabled} onChange={() => setSelected({ ...selected, isEnabled: !selected.isEnabled })} /> Enabled
                 </label>
@@ -190,12 +217,23 @@ export function AiAgentsModule({
             </div>
 
             <div className="text-xs">
-              <div className="font-medium mb-1.5">Allowed MCP Tools</div>
+              <div className="font-medium mb-1.5">Allowed MCP Tools (click to toggle)</div>
               <div className="flex flex-wrap gap-1.5">
                 {(selected.tools || []).map((t) => (
-                  <span key={t.toolName} className={`px-2 py-0.5 rounded border font-mono text-[10px] ${isDark ? 'border-slate-700' : 'border-slate-200'}`}>
+                  <button
+                    key={t.toolName}
+                    type="button"
+                    onClick={() => void handleToggleTool(t.toolName, 'isAllowed')}
+                    className={`px-2 py-1 rounded border font-mono text-[10px] transition ${
+                      t.isAllowed
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        : isDark
+                          ? 'border-slate-700 text-slate-500 line-through'
+                          : 'border-slate-200 text-slate-400 line-through'
+                    }`}
+                  >
                     {t.toolName}{t.requiresApproval ? ' (approval)' : ''}
-                  </span>
+                  </button>
                 ))}
               </div>
             </div>

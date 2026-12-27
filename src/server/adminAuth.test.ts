@@ -84,7 +84,9 @@ test('parseCookieHeader parses multiple cookies safely', () => {
   assert.equal(cookies.theme, 'dark');
   assert.equal(cookies.admin_session, 'abc.def=123');
   assert.equal(cookies.foo, 'bar');
-  assert.deepEqual(parseCookieHeader(undefined), {});
+  const empty = parseCookieHeader(undefined);
+  assert.equal(Object.getPrototypeOf(empty), null);
+  assert.equal(Object.keys(empty).length, 0);
 });
 
 test('username and password validators enforce secure bounds', () => {

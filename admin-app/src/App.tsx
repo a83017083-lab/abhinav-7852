@@ -3,9 +3,11 @@ import {
   Activity,
   BarChart3,
   Bell,
+  BellRing,
   BookOpen,
   Bot,
   Briefcase,
+  Building2,
   Check,
   CheckCheck,
   CheckSquare,
@@ -35,6 +37,7 @@ import {
   Server,
   Settings,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Ticket,
   TrendingUp,
@@ -69,6 +72,9 @@ import { MediaLibraryPanel, MediaPickerModal } from './components/MediaLibraryPa
 import { VisitorPreviewModal } from './components/VisitorPreviewModal';
 import { OverviewModule } from './components/OverviewModule';
 import { LeadsCrmModule } from './components/LeadsCrmModule';
+import { CompaniesModule } from './components/CompaniesModule';
+import { CustomFieldsModule } from './components/CustomFieldsModule';
+import { FollowUpsModule } from './components/FollowUpsModule';
 import {
   ClientsModule,
   ContactsModule,
@@ -134,9 +140,12 @@ const MODULE_ICONS: Record<AdminModuleId, React.ComponentType<{ className?: stri
   'ai-os': Sparkles,
   'portfolio-cms': Globe,
   leads: UserPlus,
+  companies: Building2,
   contacts: Users,
   clients: UserCircle,
   deals: TrendingUp,
+  'follow-ups': BellRing,
+  'custom-fields': SlidersHorizontal,
   campaigns: Megaphone,
   projects: FolderKanban,
   services: Briefcase,
@@ -210,7 +219,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [health, setHealth] = useState<BackendHealthStatus>({ reachable: true });
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -275,9 +284,9 @@ export default function App() {
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3600);
+  const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
+    setToast({ msg, type });
+    window.setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), 3800);
   };
 
   const refreshHealth = async () => {
@@ -301,7 +310,7 @@ export default function App() {
     setErrorBanner(null);
     const activeRole = (activeSession.role as CrmRole) || 'owner';
     try {
-      const [data, h] = await Promise.all([
+      const [data, draftRes, h] = await Promise.all([
         activeRole === 'owner'
           ? adminApiFetch<AdminDashboardPayload>('/api/admin/dashboard', {
               token: activeSession.token,
@@ -312,11 +321,18 @@ export default function App() {
               if (err.status === 403) return null;
               throw err;
             }),
+        activeRole === 'owner' || activeSession.allowedModules?.includes('portfolio-cms')
+          ? adminApiFetch<{ draftContent?: SiteContent }>('/api/v1/portfolio/draft', {
+              token: activeSession.token,
+            }).catch(() => null)
+          : Promise.resolve(null),
         checkBackendHealth(),
       ]);
       if (data) {
         setDashboard(data);
-        setDraft(data.content);
+        setDraft(draftRes?.draftContent ?? data.content);
+      } else if (draftRes?.draftContent) {
+        setDraft(draftRes.draftContent);
       }
       setDirty(false);
       setHealth(h);
@@ -518,13 +534,13 @@ export default function App() {
     setProfileOpen(false);
   };
 
-  const userRole: CrmRole = (session?.role as CrmRole) || 'owner';
+  const userRole: CrmRole = (session?.role as CrmRole) || 'team_member';
   const displayName = session?.displayName || session?.username || 'Abhinav Kumar';
   const allowedSet = useMemo(() => {
     if (session?.allowedModules && session.allowedModules.length > 0) {
       return new Set<string>(session.allowedModules);
     }
-    return new Set<string>(ADMIN_NAV_ITEMS.map((n) => n.id));
+    return new Set<string>(['overview']);
   }, [session?.allowedModules]);
 
   useEffect(() => {
@@ -1112,9 +1128,15 @@ export default function App() {
         {/* Main Workspace Body */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto space-y-5">
           {toast && (
-            <div className="crm-toast-enter rounded-xl border border-emerald-300 dark:border-emerald-700/60 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300 flex items-center justify-between gap-2">
+            <div
+              className={`crm-toast-enter rounded-xl border px-4 py-2.5 text-xs font-semibold flex items-center justify-between gap-2 ${
+                toast.type === 'error'
+                  ? 'border-rose-300 dark:border-rose-700/60 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300'
+                  : 'border-emerald-300 dark:border-emerald-700/60 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+              }`}
+            >
               <span className="flex items-center gap-2">
-                <Check className="w-4 h-4 shrink-0" /> {toast}
+                {toast.type === 'error' ? <X className="w-4 h-4 shrink-0" /> : <Check className="w-4 h-4 shrink-0" />} {toast.msg}
               </span>
               <button type="button" onClick={() => setToast(null)}>
                 <X className="w-3.5 h-3.5" />
@@ -1133,17 +1155,49 @@ export default function App() {
 
           {recoveryBanner && (
             <div className="crm-toast-enter crm-card p-4 border-[var(--accent)]/50 bg-[var(--accent-soft)] space-y-2">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-mono text-xs uppercase font-bold tracking-[0.12em] text-[var(--accent)]">
                   Vault Activated — Save Your 8 One-Time Recovery Codes
                 </p>
-                <button
-                  type="button"
-                  onClick={() => setRecoveryBanner(null)}
-                  className="text-xs text-[var(--ink-secondary)] hover:underline"
-                >
-                  Dismiss
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(recoveryBanner.join('\n')).then(
+                        () => showToast('Recovery codes copied to clipboard.'),
+                        () => showToast('Clipboard unavailable; please download instead.', 'error')
+                      );
+                    }}
+                    className="crm-btn-secondary py-1 px-2 text-[11px]"
+                  >
+                    Copy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const blob = new Blob(
+                        [`Titan OS / Vectora Recovery Codes\nGenerated: ${new Date().toISOString()}\n\n${recoveryBanner.join('\n')}\n`],
+                        { type: 'text/plain;charset=utf-8' }
+                      );
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = 'titan-os-recovery-codes.txt';
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                    className="crm-btn-secondary py-1 px-2 text-[11px]"
+                  >
+                    Download .txt
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRecoveryBanner(null)}
+                    className="text-xs text-[var(--ink-secondary)] hover:underline"
+                  >
+                    Dismiss
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-xs">
                 {recoveryBanner.map((code) => (
@@ -1204,9 +1258,12 @@ export default function App() {
             <LeadsCrmModule onDataChanged={() => setOverviewRefresh((n) => n + 1)} />
           )}
 
+          {activeModule === 'companies' && <CompaniesModule onToast={showToast} />}
           {activeModule === 'contacts' && <ContactsModule />}
           {activeModule === 'clients' && <ClientsModule />}
           {activeModule === 'deals' && <DealsModule />}
+          {activeModule === 'follow-ups' && <FollowUpsModule onToast={showToast} />}
+          {activeModule === 'custom-fields' && <CustomFieldsModule onToast={showToast} />}
           {activeModule === 'campaigns' && <CampaignsModule />}
           {activeModule === 'projects' && <ProjectsModule />}
           {activeModule === 'services' && <ServicesModule />}
@@ -1222,42 +1279,42 @@ export default function App() {
             <IntegrationsHubModule
               sessionToken={session.token}
               isDark={isDark}
-              onToast={(msg) => showToast(msg)}
+              onToast={(msg, type) => showToast(msg, type)}
             />
           )}
           {activeModule === 'automation-center' && (
             <AutomationCenterModule
               sessionToken={session.token}
               isDark={isDark}
-              onToast={(msg) => showToast(msg)}
+              onToast={(msg, type) => showToast(msg, type)}
             />
           )}
           {activeModule === 'ai-agents' && (
             <AiAgentsModule
               sessionToken={session.token}
               isDark={isDark}
-              onToast={(msg) => showToast(msg)}
+              onToast={(msg, type) => showToast(msg, type)}
             />
           )}
           {activeModule === 'mcp-server' && (
             <McpServerModule
               sessionToken={session.token}
               isDark={isDark}
-              onToast={(msg) => showToast(msg)}
+              onToast={(msg, type) => showToast(msg, type)}
             />
           )}
           {activeModule === 'api-webhooks' && (
             <ApiWebhooksModule
               sessionToken={session.token}
               isDark={isDark}
-              onToast={(msg) => showToast(msg)}
+              onToast={(msg, type) => showToast(msg, type)}
             />
           )}
           {activeModule === 'execution-monitor' && (
             <ExecutionMonitorModule
               sessionToken={session.token}
               isDark={isDark}
-              onToast={(msg) => showToast(msg)}
+              onToast={(msg, type) => showToast(msg, type)}
             />
           )}
           {activeModule === 'activity-logs' && <ActivityLogsModule />}
@@ -1443,6 +1500,7 @@ export default function App() {
         open={globalSearchOpen}
         onClose={() => setGlobalSearchOpen(false)}
         onNavigate={selectModule}
+        allowedModules={session.allowedModules}
       />
 
       {/* Central Vectora AI OS Slide-Over Drawer (Ctrl/Cmd + J) */}

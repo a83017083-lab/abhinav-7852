@@ -1,0 +1,14 @@
+node_modules
+admin-app/node_modules
+dist
+admin-app/dist
+.git
+.github
+.data
+.env
+.env.*
+!.env.example
+*.log
+coverage
+.DS_Store
+docs/benchmarks

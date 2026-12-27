@@ -90,49 +90,43 @@ export function handleFirestoreError(
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
       emailVerified: auth.currentUser?.emailVerified,
       isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
       providerInfo:
         auth.currentUser?.providerData?.map((provider) => ({
           providerId: provider.providerId,
-          email: provider.email,
         })) || [],
     },
     operationType,
     path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  console.error('Firestore Error:', operationType, path || 'unknown', errInfo.error);
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection() {
+export async function testConnection(): Promise<boolean> {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
+    return true;
   } catch (error) {
     const code =
       typeof error === 'object' && error !== null && 'code' in error
         ? String((error as { code?: unknown }).code)
         : '';
     const message = error instanceof Error ? error.message : String(error);
-    // Expected when global default-deny rules reject unauthenticated test reads
-    if (code === 'permission-denied') return;
-    // Ignore transient offline/network drops in preview iframes or spotty connections
+    if (code === 'permission-denied') return false;
     if (
       code === 'unavailable' ||
       (typeof navigator !== 'undefined' && navigator.onLine === false)
     ) {
-      return;
+      return false;
     }
     if (message.includes('the client is offline')) {
       console.warn('Firestore connection could not be established immediately; operating with automatic retry.');
     }
+    return false;
   }
 }
-
-void testConnection();
 
 export async function signInWithGoogle(): Promise<User> {
   const credential = await signInWithPopup(auth, googleProvider);

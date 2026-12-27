@@ -13,9 +13,12 @@ export type AdminModuleId =
   | 'ai-os'
   | 'portfolio-cms'
   | 'leads'
+  | 'companies'
   | 'contacts'
   | 'clients'
   | 'deals'
+  | 'follow-ups'
+  | 'custom-fields'
   | 'projects'
   | 'services'
   | 'proposals'
@@ -59,9 +62,11 @@ export const ADMIN_NAV_ITEMS: NavItemDef[] = [
   { id: 'ai-os', label: 'AI Operating System', group: 'AI & Intelligence' },
   { id: 'portfolio-cms', label: 'Portfolio CMS', group: 'Workspace' },
   { id: 'leads', label: 'Lead Management', group: 'CRM & Sales' },
+  { id: 'companies', label: 'Companies', group: 'CRM & Sales' },
   { id: 'contacts', label: 'Contacts', group: 'CRM & Sales' },
   { id: 'clients', label: 'Clients', group: 'CRM & Sales' },
   { id: 'deals', label: 'Deals & Pipeline', group: 'CRM & Sales' },
+  { id: 'follow-ups', label: 'Follow-ups & Reminders', group: 'CRM & Sales' },
   { id: 'campaigns', label: 'Campaigns', group: 'CRM & Sales' },
   { id: 'projects', label: 'Projects', group: 'Delivery' },
   { id: 'services', label: 'Services', group: 'Delivery' },
@@ -79,6 +84,7 @@ export const ADMIN_NAV_ITEMS: NavItemDef[] = [
   { id: 'communications', label: 'Communication Center', group: 'AI & Intelligence' },
   { id: 'content', label: 'Content Management', group: 'AI & Intelligence' },
   { id: 'knowledge-base', label: 'Knowledge Base', group: 'AI & Intelligence' },
+  { id: 'custom-fields', label: 'Custom Fields', group: 'System' },
   { id: 'media', label: 'Files & Media', group: 'System' },
   { id: 'reports', label: 'Reports & Exports', group: 'System' },
   { id: 'settings', label: 'Settings', group: 'System' },

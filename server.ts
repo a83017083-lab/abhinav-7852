@@ -7,11 +7,17 @@ import { GoogleGenAI } from '@google/genai';
 import { createAdminAndCmsBundle } from './src/server/adminRouter.ts';
 import { createBackupRouter } from './src/server/backupRouter.ts';
 import { createCrmV1Router } from './src/server/crmRouter.ts';
+import { createCrmExtensionsRouter } from './src/server/crmExtensionsRouter.ts';
 import { parseAllowedOrigins } from './src/server/cmsHelpers.ts';
 import { createOAuthCallbackHandler } from './src/server/integrationsRouter.ts';
 import { handleIncomingWebhook } from './src/server/automationRouter.ts';
 import { handleMcpJsonRpc } from './src/server/mcpServerRouter.ts';
-import { startAutomationWorker } from './src/server/automationEngine.ts';
+import { startAutomationWorker, stopAutomationWorker } from './src/server/automationEngine.ts';
+import { closeDbPool } from './src/db/index.ts';
+import {
+  globalErrorMiddleware,
+  securityHeadersMiddleware,
+} from './src/server/securityMiddleware.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -42,6 +48,8 @@ const IMPACT_RUBRIC = [
 async function createServer() {
   const app = express();
   app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use(securityHeadersMiddleware);
 
   // Strict CORS allowlist for the standalone Admin App (ADMIN_ORIGIN env var + localhost:3001 in dev)
   const allowedOrigins = parseAllowedOrigins(
@@ -56,7 +64,7 @@ async function createServer() {
       res.setHeader('Vary', 'Origin');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        'Authorization, Content-Type, X-Admin-App-Key, X-Requested-With, X-Idempotency-Key'
+        'Authorization, Content-Type, X-Admin-App-Key, X-Requested-With, X-Idempotency-Key, X-Google-Access-Token'
       );
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     }
@@ -67,12 +75,17 @@ async function createServer() {
     next();
   });
 
+  const captureRawBody = (req: express.Request & { rawBody?: Buffer }, _res: express.Response, buf: Buffer) => {
+    if (buf?.length) req.rawBody = Buffer.from(buf);
+  };
+
   // Allow up to 10 MB base64 payloads strictly on media upload route; keep 512kb everywhere else
   app.use('/api/admin/media', express.json({ limit: '10mb' }));
-  app.use(express.json({ limit: '512kb' }));
+  app.use(express.json({ limit: '512kb', verify: captureRawBody }));
   const { router: adminRouter, store, verifySessionToken } = createAdminAndCmsBundle();
   app.use(adminRouter);
   app.use('/api/v1/backups', createBackupRouter({ verifySessionToken }));
+  app.use('/api/v1', createCrmExtensionsRouter({ verifySessionToken }));
   app.use('/api/v1', createCrmV1Router({ store, verifySessionToken }));
 
   // Public signed webhook ingestion & Streamable HTTP MCP endpoint (token-authenticated)
@@ -313,6 +326,9 @@ async function createServer() {
     });
   }
 
+  // Global error handler for API routes (redacts secrets and stack traces in production)
+  app.use('/api', globalErrorMiddleware);
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -328,10 +344,25 @@ async function createServer() {
     });
   }
 
-  startAutomationWorker(4000);
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server listening on http://0.0.0.0:${PORT}`);
+  startAutomationWorker(2000);
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Titan OS server listening on http://0.0.0.0:${PORT}`);
   });
+
+  let shuttingDown = false;
+  const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[Server] Received ${signal}, shutting down gracefully...`);
+    stopAutomationWorker();
+    server.close(async () => {
+      await closeDbPool().catch(() => {});
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 10_000).unref();
+  };
+  process.on('SIGTERM', () => { void shutdown('SIGTERM'); });
+  process.on('SIGINT', () => { void shutdown('SIGINT'); });
 }
 
 createServer();

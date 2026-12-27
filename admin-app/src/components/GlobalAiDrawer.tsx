@@ -58,7 +58,18 @@ export const GlobalAiDrawer: React.FC<GlobalAiDrawerProps> = ({
   const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [decidingId, setDecidingId] = useState<string | null>(null);
+  const [assistantName, setAssistantName] = useState('Titan AI OS');
   const endRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    adminApiFetch<{ config?: { assistantName?: string } }>('/api/v1/ai-os/config')
+      .then((res) => { if (res.config?.assistantName) setAssistantName(res.config.assistantName); })
+      .catch(() => {});
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -140,7 +151,11 @@ export const GlobalAiDrawer: React.FC<GlobalAiDrawerProps> = ({
   if (!open) return null;
 
   const suggestions = CONTEXT_PROMPTS[contextModule] || CONTEXT_PROMPTS.overview;
-  const latestProposals = Object.values(proposals).slice(-3);
+  const allProposals = Object.values(proposals);
+  const latestProposals = [
+    ...allProposals.filter((p) => p.status === 'pending_approval'),
+    ...allProposals.filter((p) => p.status !== 'pending_approval').slice(-2),
+  ];
 
   return (
     <div className="crm-backdrop-fade fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex justify-end no-print">
@@ -158,13 +173,23 @@ export const GlobalAiDrawer: React.FC<GlobalAiDrawerProps> = ({
               <Sparkles className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <p className="text-sm font-bold text-[var(--ink-primary)] truncate">Vectora AI OS</p>
+              <p className="text-sm font-bold text-[var(--ink-primary)] truncate">{assistantName}</p>
               <p className="text-[11px] font-mono text-[var(--ink-muted)] truncate">
                 Context: {contextModule} · {role.replace('_', ' ')}
               </p>
             </div>
           </div>
           <div className="flex items-center gap-1 shrink-0">
+            {messages.length > 0 && (
+              <button
+                type="button"
+                onClick={() => { setConversationId(null); setMessages([]); setProposals({}); setError(null); }}
+                className="px-2 py-1 rounded-lg text-[11px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-surface-2)] cursor-pointer"
+                title="Start new chat"
+              >
+                New
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

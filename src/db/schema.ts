@@ -30,6 +30,7 @@ export const adminUsers = pgTable('admin_users', {
   department: text('department').default(''),
   phone: text('phone').default(''),
   isActive: boolean('is_active').notNull().default(true),
+  tokenVersion: integer('token_version').notNull().default(1),
   permissions: jsonb('permissions').$type<string[]>().notNull().default([]),
   avatarUrl: text('avatar_url').default(''),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -43,6 +44,8 @@ export const adminSessions = pgTable(
     jti: text('jti').notNull().unique(),
     adminUserId: uuid('admin_user_id').references(() => adminUsers.id, { onDelete: 'cascade' }),
     username: text('username').notNull(),
+    role: text('role').notNull().default('owner'),
+    tokenVersion: integer('token_version').notNull().default(1),
     ipAddress: text('ip_address').default(''),
     userAgent: text('user_agent').default(''),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
@@ -172,6 +175,7 @@ export const leads = pgTable(
     } | null>(),
     convertedClientId: uuid('converted_client_id'),
     mergedIntoLeadId: uuid('merged_into_lead_id'),
+    companyId: uuid('company_id').references(() => companies.id, { onDelete: 'set null' }),
     assignedToId: uuid('assigned_to_id'),
     assignedToName: text('assigned_to_name').default(''),
     lastContactedAt: timestamp('last_contacted_at', { withTimezone: true }),
@@ -210,6 +214,7 @@ export const clients = pgTable(
     id: uuid('id').defaultRandom().primaryKey(),
     clientCode: text('client_code').notNull().unique(),
     sourceLeadId: uuid('source_lead_id').references(() => leads.id, { onDelete: 'set null' }),
+    companyId: uuid('company_id').references(() => companies.id, { onDelete: 'set null' }),
     fullName: text('full_name').notNull(),
     companyName: text('company_name').default(''),
     email: text('email').notNull(),
@@ -234,6 +239,7 @@ export const contacts = pgTable(
     id: uuid('id').defaultRandom().primaryKey(),
     clientId: uuid('client_id').references(() => clients.id, { onDelete: 'set null' }),
     leadId: uuid('lead_id').references(() => leads.id, { onDelete: 'set null' }),
+    companyId: uuid('company_id').references(() => companies.id, { onDelete: 'set null' }),
     fullName: text('full_name').notNull(),
     email: text('email').default(''),
     phone: text('phone').default(''),
@@ -256,6 +262,7 @@ export const deals = pgTable(
     title: text('title').notNull(),
     clientId: uuid('client_id').references(() => clients.id, { onDelete: 'set null' }),
     leadId: uuid('lead_id').references(() => leads.id, { onDelete: 'set null' }),
+    companyId: uuid('company_id').references(() => companies.id, { onDelete: 'set null' }),
     serviceType: text('service_type').default(''),
     currency: text('currency').notNull().default('INR'),
     estimatedValue: numeric('estimated_value', { precision: 12, scale: 2 }).notNull().default('0'),
@@ -1166,6 +1173,7 @@ export const automationExecutions = pgTable(
     triggerSource: text('trigger_source').notNull().default('event'), // event | manual | test | schedule | webhook | subworkflow
     idempotencyKey: text('idempotency_key').unique(),
     status: text('status').notNull().default('pending'), // pending | running | success | failed | cancelled | dead_letter
+    workflowVersion: integer('workflow_version').notNull().default(1),
     inputPayload: jsonb('input_payload').$type<Record<string, unknown>>().notNull().default({}),
     outputSummary: jsonb('output_summary').$type<Record<string, unknown>>().notNull().default({}),
     errorMessage: text('error_message').default(''),
@@ -1289,6 +1297,7 @@ export const mcpClients = pgTable(
     allowedResources: jsonb('allowed_resources').$type<string[]>().notNull().default(['crm://schema', 'crm://services']),
     allowedAccountIds: jsonb('allowed_account_ids').$type<string[]>().notNull().default([]),
     rateLimitPerMinute: integer('rate_limit_per_minute').notNull().default(60),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     approvedAt: timestamp('approved_at', { withTimezone: true }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
@@ -1374,6 +1383,242 @@ export const aiAgentToolPermissions = pgTable(
   },
   (t) => [uniqueIndex('ai_agent_tool_unique_idx').on(t.agentId, t.toolName)]
 );
+
+// =============================================================================
+// 14. PROJECT TITAN OS EXTENSIONS
+// Companies, Custom Fields, Universal Notes, Follow-ups, Customizable Pipelines,
+// Workflow Versioning, External MCP Clients, Persistent Security & Backups
+// =============================================================================
+export const companies = pgTable(
+  'companies',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    companyCode: text('company_code').notNull().unique(),
+    name: text('name').notNull(),
+    domain: text('domain').default(''),
+    website: text('website').default(''),
+    industry: text('industry').default(''),
+    size: text('size').default(''),
+    annualRevenue: numeric('annual_revenue', { precision: 14, scale: 2 }).notNull().default('0'),
+    currency: text('currency').notNull().default('INR'),
+    phone: text('phone').default(''),
+    email: text('email').default(''),
+    address: text('address').default(''),
+    status: text('status').notNull().default('prospect'),
+    tags: jsonb('tags').$type<string[]>().notNull().default([]),
+    notes: text('notes').default(''),
+    ownerName: text('owner_name').default(''),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('companies_name_idx').on(t.name),
+    index('companies_status_idx').on(t.status),
+    index('companies_industry_idx').on(t.industry),
+  ]
+);
+
+export const crmCustomFieldDefinitions = pgTable(
+  'crm_custom_field_definitions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    entityType: text('entity_type').notNull(),
+    fieldKey: text('field_key').notNull(),
+    label: text('label').notNull(),
+    fieldType: text('field_type').notNull().default('text'),
+    options: jsonb('options').$type<string[]>().notNull().default([]),
+    required: boolean('required').notNull().default(false),
+    isActive: boolean('is_active').notNull().default(true),
+    displayOrder: integer('display_order').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex('crm_cf_def_entity_key_idx').on(t.entityType, t.fieldKey)]
+);
+
+export const crmCustomFieldValues = pgTable(
+  'crm_custom_field_values',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    definitionId: uuid('definition_id')
+      .notNull()
+      .references(() => crmCustomFieldDefinitions.id, { onDelete: 'cascade' }),
+    entityType: text('entity_type').notNull(),
+    entityId: uuid('entity_id').notNull(),
+    value: jsonb('value').$type<unknown>(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('crm_cf_val_unique_idx').on(t.definitionId, t.entityId),
+    index('crm_cf_val_entity_idx').on(t.entityType, t.entityId),
+  ]
+);
+
+export const crmNotes = pgTable(
+  'crm_notes',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    entityType: text('entity_type').notNull(),
+    entityId: uuid('entity_id').notNull(),
+    author: text('author').notNull().default('admin'),
+    kind: text('kind').notNull().default('note'),
+    body: text('body').notNull(),
+    pinned: boolean('pinned').notNull().default(false),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('crm_notes_entity_idx').on(t.entityType, t.entityId, t.createdAt)]
+);
+
+export const crmFollowUps = pgTable(
+  'crm_follow_ups',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    entityType: text('entity_type').notNull(),
+    entityId: uuid('entity_id'),
+    title: text('title').notNull(),
+    notes: text('notes').default(''),
+    dueAt: timestamp('due_at', { withTimezone: true }).notNull(),
+    remindAt: timestamp('remind_at', { withTimezone: true }),
+    priority: text('priority').notNull().default('medium'),
+    status: text('status').notNull().default('pending'),
+    assignedToId: uuid('assigned_to_id'),
+    assignedToName: text('assigned_to_name').default(''),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('crm_follow_ups_status_due_idx').on(t.status, t.dueAt),
+    index('crm_follow_ups_entity_idx').on(t.entityType, t.entityId),
+  ]
+);
+
+export const crmPipelines = pgTable('crm_pipelines', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  slug: text('slug').notNull().unique(),
+  name: text('name').notNull(),
+  entityType: text('entity_type').notNull().default('deal'),
+  isDefault: boolean('is_default').notNull().default(false),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const crmPipelineStages = pgTable(
+  'crm_pipeline_stages',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    pipelineId: uuid('pipeline_id')
+      .notNull()
+      .references(() => crmPipelines.id, { onDelete: 'cascade' }),
+    stageKey: text('stage_key').notNull(),
+    label: text('label').notNull(),
+    color: text('color').notNull().default('#3b82f6'),
+    probability: integer('probability').notNull().default(25),
+    displayOrder: integer('display_order').notNull().default(0),
+    isWon: boolean('is_won').notNull().default(false),
+    isLost: boolean('is_lost').notNull().default(false),
+  },
+  (t) => [uniqueIndex('crm_pipeline_stages_unique_idx').on(t.pipelineId, t.stageKey)]
+);
+
+export const automationWorkflowVersions = pgTable(
+  'automation_workflow_versions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workflowId: uuid('workflow_id')
+      .notNull()
+      .references(() => automationWorkflows.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    snapshot: jsonb('snapshot').$type<Record<string, unknown>>().notNull(),
+    changeSummary: text('change_summary').default(''),
+    createdBy: text('created_by').default('owner'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex('automation_wf_versions_unique_idx').on(t.workflowId, t.version)]
+);
+
+export const externalMcpServers = pgTable(
+  'external_mcp_servers',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    name: text('name').notNull(),
+    endpointUrl: text('endpoint_url').notNull(),
+    transport: text('transport').notNull().default('streamable_http'),
+    authType: text('auth_type').notNull().default('none'),
+    secretCiphertext: text('secret_ciphertext').default(''),
+    secretIv: text('secret_iv').default(''),
+    secretAuthTag: text('secret_auth_tag').default(''),
+    maskedPreview: text('masked_preview').default(''),
+    status: text('status').notNull().default('not_connected'),
+    cachedTools: jsonb('cached_tools').$type<Array<Record<string, unknown>>>().notNull().default([]),
+    isEnabled: boolean('is_enabled').notNull().default(true),
+    lastPingAt: timestamp('last_ping_at', { withTimezone: true }),
+    lastError: text('last_error').default(''),
+    createdBy: text('created_by').default('owner'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('external_mcp_servers_status_idx').on(t.status)]
+);
+
+export const oauthPendingStates = pgTable(
+  'oauth_pending_states',
+  {
+    stateHash: text('state_hash').primaryKey(),
+    nonceHash: text('nonce_hash').notNull(),
+    provider: text('provider').notNull(),
+    accountName: text('account_name').default(''),
+    initiatedBy: text('initiated_by').default(''),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('oauth_pending_states_exp_idx').on(t.expiresAt)]
+);
+
+export const authRateLimits = pgTable('auth_rate_limits', {
+  key: text('key').primaryKey(),
+  attempts: integer('attempts').notNull().default(0),
+  windowStart: timestamp('window_start', { withTimezone: true }).defaultNow().notNull(),
+  lockedUntil: timestamp('locked_until', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const userPreferences = pgTable('user_preferences', {
+  username: text('username').primaryKey(),
+  preferences: jsonb('preferences').$type<Record<string, unknown>>().notNull().default({}),
+  dashboardLayout: jsonb('dashboard_layout').$type<Record<string, unknown>>().notNull().default({}),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const systemBackups = pgTable(
+  'system_backups',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    version: text('version').notNull(),
+    backupType: text('backup_type').notNull().default('database_snapshot'),
+    fileName: text('file_name').notNull(),
+    filePath: text('file_path').notNull(),
+    sizeBytes: integer('size_bytes').notNull().default(0),
+    sha256: text('sha256').notNull(),
+    tablesCount: integer('tables_count').notNull().default(0),
+    rowsCount: integer('rows_count').notNull().default(0),
+    status: text('status').notNull().default('verified'),
+    createdBy: text('created_by').default('owner'),
+    verifiedAt: timestamp('verified_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('system_backups_created_idx').on(t.createdAt)]
+);
+
+export const schemaMigrations = pgTable('schema_migrations', {
+  version: text('version').primaryKey(),
+  checksum: text('checksum').notNull(),
+  appliedAt: timestamp('applied_at', { withTimezone: true }).defaultNow().notNull(),
+});
 
 
 

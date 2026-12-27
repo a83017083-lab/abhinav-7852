@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { moduleApiFetch as adminApiFetch } from './moduleApiFetch';
+import { getApiBaseUrl } from '../api';
 import { formatShortDate } from '../crmTypes';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import {
@@ -164,6 +165,7 @@ export function IntegrationsHubModule({
   const [activityLogs, setActivityLogs] = useState<ActivityLogRow[]>([]);
   const [summary, setSummary] = useState({ total: 0, connectedApps: 0, connectedAccounts: 0, errors: 0 });
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [checkingHealth, setCheckingHealth] = useState(false);
 
   // Connect modal state
   const [connectTarget, setConnectTarget] = useState<IntegrationItem | null>(null);
@@ -578,6 +580,30 @@ export function IntegrationsHubModule({
     }
   };
 
+  const handleHealthCheck = async () => {
+    setCheckingHealth(true);
+    try {
+      const res = await adminApiFetch<{
+        ok: boolean;
+        checked?: number;
+        healthy?: number;
+        failed?: number;
+        results?: Array<{ ok: boolean }>;
+      }>('/api/v1/integrations/health-check', { method: 'POST' }, sessionToken);
+      const total = res.checked ?? res.results?.length ?? 0;
+      const healthy = res.healthy ?? res.results?.filter((r) => r.ok).length ?? 0;
+      onToast(
+        total === 0 ? 'No connected accounts to check.' : `Health check: ${healthy}/${total} connected accounts healthy.`,
+        total > 0 && healthy < total ? 'error' : 'success'
+      );
+      await loadAll();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Health check failed.', 'error');
+    } finally {
+      setCheckingHealth(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Header & KPIs */}
@@ -588,7 +614,16 @@ export function IntegrationsHubModule({
             Connect external apps via official OAuth 2.0 or AES-256-GCM encrypted API tokens. Multi-account ready, zero fake statuses.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={checkingHealth}
+            onClick={handleHealthCheck}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition cursor-pointer ${cardBg} ${headingText} hover:opacity-80 disabled:opacity-60`}
+          >
+            <Activity className={`w-3.5 h-3.5 ${checkingHealth ? 'animate-pulse' : ''}`} />
+            {checkingHealth ? 'Checking...' : 'Run Health Check'}
+          </button>
           <button
             type="button"
             onClick={handleExportSafeConfig}
@@ -802,7 +837,7 @@ export function IntegrationsHubModule({
             <li>All stored API keys and OAuth tokens are encrypted at rest with AES-256-GCM in PostgreSQL (<code>integration_credentials</code>).</li>
             <li>Raw credentials and tokens are never returned to the browser or included in workflow JSON exports or execution logs.</li>
             <li>Google Gemini is strictly server-managed via <code>GEMINI_API_KEY</code> — never entered in client UI forms.</li>
-            <li>OAuth 2.0 callback URL: <code>{window.location.origin}/auth/callback</code> (supports single-use CSRF state & cookie nonce verification).</li>
+            <li>OAuth 2.0 callback URL: <code>{`${getApiBaseUrl() || (typeof window !== 'undefined' ? window.location.origin : '')}/auth/callback`}</code> (supports single-use CSRF state & cookie nonce verification).</li>
             <li>Account passwords are never requested or accepted by this CRM.</li>
           </ul>
         </div>
@@ -947,6 +982,17 @@ export function IntegrationsHubModule({
                 />
               </div>
 
+              <div>
+                <label className={`block text-[11px] font-medium mb-1 ${headingText}`}>Account Email (optional)</label>
+                <input
+                  type="email"
+                  value={acctEmail}
+                  onChange={(e) => setAcctEmail(e.target.value)}
+                  placeholder="you@company.com"
+                  className={`w-full px-3 py-2 text-xs rounded-lg border ${cardBg} ${headingText}`}
+                />
+              </div>
+
               {connectTarget.authType === 'oauth2' && (
                 isGoogleToolId(connectTarget.id) ? (
                   <div className={`rounded-lg border p-3.5 text-xs space-y-2.5 ${isDark ? 'border-slate-700 bg-slate-800/50' : 'border-blue-200/80 bg-blue-50/50'}`}>
@@ -1000,7 +1046,7 @@ export function IntegrationsHubModule({
                 )
               )}
 
-              {connectTarget.credentialFields && connectTarget.credentialFields.length > 0 && (
+              {connectTarget.credentialFields && connectTarget.credentialFields.length > 0 ? (
                 <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
                   <div className={`flex items-center gap-1.5 text-[11px] font-medium ${headingText}`}>
                     <KeyRound className="w-3.5 h-3.5" /> API Token / Credential Configuration
@@ -1034,6 +1080,16 @@ export function IntegrationsHubModule({
                       {savingConnect ? 'Verifying...' : 'Save & Verify'}
                     </button>
                   </div>
+                </div>
+              ) : (
+                <div className="flex justify-end pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setConnectTarget(null)}
+                    className={`px-3 py-1.5 text-xs rounded-lg border ${cardBg}`}
+                  >
+                    Cancel
+                  </button>
                 </div>
               )}
             </form>
